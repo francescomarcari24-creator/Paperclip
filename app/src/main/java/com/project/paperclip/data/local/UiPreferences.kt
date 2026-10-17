@@ -21,16 +21,18 @@ enum class ThemeMode { LIGHT, SYSTEM, DARK }
  */
 enum class AccentColor(val label: String, val seed: Long?) {
     SYSTEM("Automatico", null),
+    // In spectrum order, as shown in the settings; stored by name, so reordering is safe
     RED("Rosso", 0xFFE53935),
+    ORANGE("Arancione", 0xFFF57C00),
+    LIGHT_ORANGE("Arancione chiaro", 0xFFFFB870),
     YELLOW("Giallo", 0xFFFDD835),
     GREEN("Verde", 0xFF43A047),
+    TEAL("Verde acqua", 0xFF00897B),
+    LIGHT_BLUE("Celeste", 0xFF4FC3F7),
     BLUE("Blu", 0xFF1E5BD8),
     PURPLE("Viola", 0xFF7B3FC4),
-    PINK("Rosa", 0xFFF48FB1),
-    ORANGE("Arancione", 0xFFF57C00),
-    LIGHT_BLUE("Celeste", 0xFF4FC3F7),
     FUCHSIA("Fucsia", 0xFFD500C8),
-    LIGHT_ORANGE("Arancione chiaro", 0xFFFFB870)
+    PINK("Rosa", 0xFFF48FB1)
 }
 
 class UiPreferences(private val context: Context) {
