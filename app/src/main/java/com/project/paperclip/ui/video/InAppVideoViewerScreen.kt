@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -55,6 +56,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import com.project.paperclip.util.AdBlocker
 import com.project.paperclip.util.ReaderMode
+import com.project.paperclip.util.SocialEmbed
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.LaunchedEffect
 import java.io.File
 import java.util.Locale
 
@@ -107,7 +111,7 @@ object VideoUrlUtil {
         if (url.isNullOrBlank()) return false
         val lower = url.lowercase()
         return lower.contains("youtube.com") || lower.contains("youtu.be") ||
-               lower.contains("vimeo.com") || lower.contains("tiktok.com") ||
+               lower.contains("vimeo.com") || SocialEmbed.isVideo(url) ||
                lower.contains("dailymotion.com") || lower.contains("twitch.tv") ||
                isDirectVideoFile(url)
     }
@@ -125,9 +129,19 @@ fun InAppVideoViewerScreen(
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
 
     val isDirect = VideoUrlUtil.isDirectVideoFile(videoPath)
-    val targetUrl = VideoUrlUtil.getTargetVideoUrl(videoPath)
+    // TikTok and Instagram open in their official embed player: only the post, without the site around it
+    val isSocial = !isDirect && SocialEmbed.isSocialLink(videoPath)
+    var targetUrl by remember(videoPath) {
+        mutableStateOf(if (isSocial) SocialEmbed.embedUrlFor(videoPath) else VideoUrlUtil.getTargetVideoUrl(videoPath))
+    }
+    if (isSocial && targetUrl == null) {
+        // Short or share link: resolving it needs the network. If that fails, the plain page opens
+        LaunchedEffect(videoPath) {
+            targetUrl = SocialEmbed.embedUrl(videoPath) ?: videoPath
+        }
+    }
     // Reader mode only makes sense for web pages, not for video players
-    val readerAvailable = !isDirect && !VideoUrlUtil.isVideoLink(videoPath)
+    val readerAvailable = !isDirect && !isSocial && !VideoUrlUtil.isVideoLink(videoPath)
 
     var readerHtml by remember { mutableStateOf<String?>(null) }
     var isExtracting by remember { mutableStateOf(false) }
@@ -243,7 +257,9 @@ fun InAppVideoViewerScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .weight(1f)
-                    .background(Color.Black),
+                    .background(Color.Black)
+                    // The player's own buttons (likes, share…) stay above the gesture bar
+                    .navigationBarsPadding(),
                 contentAlignment = Alignment.Center
             ) {
                 if (isDirect) {
@@ -270,7 +286,10 @@ fun InAppVideoViewerScreen(
                         onRelease = { it.stopPlayback() },
                         modifier = Modifier.fillMaxSize()
                     )
+                } else if (targetUrl == null) {
+                    CircularProgressIndicator(color = Color.White)
                 } else {
+                    val pageUrl = targetUrl!!
                     // The page stays loaded under the reader, so leaving reader mode is instant
                     AndroidView(
                         factory = { ctx ->
@@ -306,6 +325,12 @@ fun InAppVideoViewerScreen(
                                         view: WebView?,
                                         request: WebResourceRequest?
                                     ): Boolean {
+                                        // In an embed, a tapped link (profile, "watch on…") leaves the
+                                        // player for the full site: open it in the official app instead
+                                        if (isSocial && request?.isForMainFrame == true && request.hasGesture()) {
+                                            runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
+                                            return true
+                                        }
                                         // Ad redirects (e.g. a tap on a hidden overlay) don't navigate away
                                         return AdBlocker.isAdUrl(ctx, request?.url?.toString())
                                     }
@@ -313,17 +338,21 @@ fun InAppVideoViewerScreen(
                                     override fun shouldInterceptRequest(
                                         view: WebView?,
                                         request: WebResourceRequest
-                                    ): WebResourceResponse? =
-                                        AdBlocker.intercept(ctx, request) ?: super.shouldInterceptRequest(view, request)
+                                    ): WebResourceResponse? {
+                                        // Official embeds carry no ads, and the block lists also catch
+                                        // the hosts their players stream from
+                                        if (isSocial) return super.shouldInterceptRequest(view, request)
+                                        return AdBlocker.intercept(ctx, request) ?: super.shouldInterceptRequest(view, request)
+                                    }
 
                                     override fun onPageCommitVisible(view: WebView?, url: String?) {
                                         super.onPageCommitVisible(view, url)
-                                        view?.evaluateJavascript(AdBlocker.cosmeticScript, null)
+                                        if (!isSocial) view?.evaluateJavascript(AdBlocker.cosmeticScript, null)
                                     }
 
                                     override fun onPageFinished(view: WebView?, url: String?) {
                                         super.onPageFinished(view, url)
-                                        view?.evaluateJavascript(AdBlocker.cosmeticScript, null)
+                                        if (!isSocial) view?.evaluateJavascript(AdBlocker.cosmeticScript, null)
                                         if (url?.contains("youtube.com") == true) {
                                             view?.evaluateJavascript(
                                                 """
@@ -338,7 +367,9 @@ fun InAppVideoViewerScreen(
                                     }
                                 }
 
-                                loadUrl(targetUrl)
+                                // Embeds have a white page background: black like the player around them
+                                if (isSocial) setBackgroundColor(android.graphics.Color.BLACK)
+                                loadUrl(pageUrl)
                                 webViewInstance = this
                             }
                         },
@@ -353,7 +384,7 @@ fun InAppVideoViewerScreen(
                     readerHtml?.let { html ->
                         ReaderView(
                             html = html,
-                            baseUrl = webViewInstance?.url ?: targetUrl,
+                            baseUrl = webViewInstance?.url ?: pageUrl,
                             textZoom = readerTextZoom,
                             backgroundColor = colors.surface,
                             onLinkClick = { url ->
