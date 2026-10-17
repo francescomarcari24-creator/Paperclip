@@ -1,4 +1,4 @@
-# Ad and tracker domains blocked in the in-app web viewer.
+aggiort# Ad and tracker domains blocked in the in-app web viewer.
 # One domain per line: subdomains are blocked too (doubleclick.net also blocks ad.doubleclick.net).
 # Lines starting with # are comments.
 #

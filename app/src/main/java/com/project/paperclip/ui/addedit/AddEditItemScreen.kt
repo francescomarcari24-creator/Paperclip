@@ -34,8 +34,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -96,7 +94,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -148,9 +145,8 @@ fun AddEditItemScreen(
     val isLoading by viewModel.isLoading.collectAsState()
     val isSaving by viewModel.isSaving.collectAsState()
 
-    var newChecklistText by remember { mutableStateOf("") }
+    var showAddChecklistDialog by remember { mutableStateOf(false) }
     var editingChecklistItem by remember { mutableStateOf<ChecklistItem?>(null) }
-    var editingChecklistText by remember { mutableStateOf("") }
     var folderExpanded by remember { mutableStateOf(false) }
 
     var showAudioRecordingScreen by remember { mutableStateOf(false) }
@@ -624,37 +620,14 @@ fun AddEditItemScreen(
 
                 ItemType.CHECKLIST -> {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
+                        // Entries are written in a large dialog, where a long text can be read in full
+                        OutlinedButton(
+                            onClick = { showAddChecklistDialog = true },
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            OutlinedTextField(
-                                value = newChecklistText,
-                                onValueChange = { newChecklistText = it },
-                                label = { Text("Aggiungi nuova voce...") },
-                                modifier = Modifier.weight(1f),
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                keyboardActions = KeyboardActions(
-                                    onDone = {
-                                        if (newChecklistText.isNotBlank()) {
-                                            viewModel.addChecklistItem(newChecklistText)
-                                            newChecklistText = ""
-                                        }
-                                    }
-                                )
-                            )
+                            Icon(Icons.Default.Add, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            IconButton(
-                                onClick = {
-                                    if (newChecklistText.isNotBlank()) {
-                                        viewModel.addChecklistItem(newChecklistText)
-                                        newChecklistText = ""
-                                    }
-                                }
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = "Aggiungi voce")
-                            }
+                            Text("Aggiungi nuova voce")
                         }
 
                         if (checklistItems.isNotEmpty()) {
@@ -731,7 +704,6 @@ fun AddEditItemScreen(
                                                 IconButton(
                                                     onClick = {
                                                         editingChecklistItem = checkItem
-                                                        editingChecklistText = checkItem.text
                                                     },
                                                     modifier = Modifier.size(36.dp)
                                                 ) {
@@ -962,39 +934,30 @@ fun AddEditItemScreen(
             }
 
             // Edit Checklist Item Dialog
-            if (editingChecklistItem != null) {
-                AlertDialog(
-                    onDismissRequest = { editingChecklistItem = null },
-                    title = { Text("Modifica Voce Lista") },
-                    text = {
-                        OutlinedTextField(
-                            value = editingChecklistText,
-                            onValueChange = { editingChecklistText = it },
-                            label = { Text("Testo voce") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+            editingChecklistItem?.let { item ->
+                ChecklistTextDialog(
+                    title = "Modifica voce",
+                    initialText = item.text,
+                    confirmLabel = "Salva",
+                    onConfirm = { text ->
+                        viewModel.updateChecklistItemText(item.id, text)
+                        editingChecklistItem = null
                     },
-                    confirmButton = {
-                        Button(
-                            onClick = {
-                                if (editingChecklistText.isNotBlank()) {
-                                    viewModel.updateChecklistItemText(
-                                        editingChecklistItem!!.id,
-                                        editingChecklistText
-                                    )
-                                    editingChecklistItem = null
-                                }
-                            }
-                        ) {
-                            Text("Salva")
-                        }
+                    onDismiss = { editingChecklistItem = null }
+                )
+            }
+
+            if (showAddChecklistDialog) {
+                ChecklistTextDialog(
+                    title = "Nuova voce",
+                    initialText = "",
+                    confirmLabel = "Aggiungi",
+                    onConfirm = { text ->
+                        viewModel.addChecklistItem(text)
+                        showAddChecklistDialog = false
                     },
-                    dismissButton = {
-                        TextButton(onClick = { editingChecklistItem = null }) {
-                            Text("Annulla")
-                        }
-                    }
+                    onConfirmAndContinue = { text -> viewModel.addChecklistItem(text) },
+                    onDismiss = { showAddChecklistDialog = false }
                 )
             }
         }
