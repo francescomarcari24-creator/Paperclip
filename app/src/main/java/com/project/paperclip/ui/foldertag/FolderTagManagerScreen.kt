@@ -35,7 +35,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import com.project.paperclip.ui.components.AppTopBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -83,7 +83,7 @@ fun FolderTagManagerScreen(
 
         Scaffold(
             topBar = {
-                TopAppBar(
+                AppTopBar(
                     title = { Text("Gestione Cartelle & Etichette") },
                     navigationIcon = {
                         IconButton(onClick = onBackClick) {

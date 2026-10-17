@@ -79,8 +79,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import com.project.paperclip.ui.components.AppTopBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -193,7 +192,7 @@ fun FeedScreen(
                     onTagClick = { showTagDialog = true },
                     onDeleteClick = { showDeleteDialog = true }
                 )
-            } else TopAppBar(
+            } else AppTopBar(
                 title = {
                     Text(
                         text = "Paperclip",
@@ -219,9 +218,7 @@ fun FeedScreen(
                         Icon(Icons.Default.Settings, contentDescription = "Impostazioni")
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                ),
+                containerColor = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.clip(RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp))
             )
         },

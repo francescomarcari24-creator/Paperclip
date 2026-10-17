@@ -3,6 +3,7 @@ package com.project.paperclip.util
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import androidx.room.withTransaction
 import com.google.gson.Gson
@@ -62,12 +63,29 @@ class P2PSyncManager(
     private val mediaDir: File get() = FileStorageManager.mediaDir(context)
 
     val deviceName: String = Build.MODEL
-    private val deviceId: String = deviceName + "_" + UUID.randomUUID().toString().take(6)
+    // Kept across launches: a new id each time made this device's leftover registrations look
+    // like other devices, here and in the peers' lists
+    private val deviceId: String = deviceName + "_" + stableIdSuffix(context)
     private var localPort: Int = 0
+
+    /** Identity of the running P2P session; null when stopped. A start that loses the race with a stop gives up. */
+    @Volatile private var session: Any? = null
 
     private var serverSocket: ServerSocket? = null
     private var registrationListener: NsdManager.RegistrationListener? = null
     private var discoveryListener: NsdManager.DiscoveryListener? = null
+
+    // Many Wi-Fi drivers (e.g. on Android 12 phones) drop incoming multicast unless an app holds
+    // this lock: the device is still seen by others but never receives their mDNS answers
+    private val multicastLock: WifiManager.MulticastLock =
+        (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+            .createMulticastLock("paperclip-p2p")
+            .apply { setReferenceCounted(false) }
+
+    // Before Android 14 the system resolves one service at a time: a resolve started while another
+    // is running fails with FAILURE_ALREADY_ACTIVE, so found services are resolved in turn
+    private val pendingResolves = ArrayDeque<NsdServiceInfo>()
+    private var isResolving = false
 
     private val _discoveredPeers = MutableStateFlow<List<PeerDevice>>(emptyList())
     val discoveredPeers: StateFlow<List<PeerDevice>> = _discoveredPeers
@@ -85,40 +103,59 @@ class P2PSyncManager(
     val localIpAddress: StateFlow<String?> = _localIpAddress
 
     fun startP2P() {
-        if (_isServerRunning.value) return
+        val current = Any()
+        synchronized(this) {
+            if (session != null) return
+            session = current
+        }
         _localIpAddress.value = getLocalIpAddress()
+        multicastLock.acquire()
 
         scope.launch {
             try {
                 val socket = ServerSocket(0)
-                serverSocket = socket
-                localPort = socket.localPort
-                _isServerRunning.value = true
-                _statusMessage.value = "In ascolto sulla rete Wi-Fi locale (porta $localPort)..."
-
-                registerNsdService(localPort)
-                startNsdDiscovery()
-                while (_isServerRunning.value) {
+                synchronized(this@P2PSyncManager) {
+                    // Stopped while the socket was opening: registering now would leave an
+                    // orphan NSD service that nothing unregisters
+                    if (session !== current) {
+                        socket.close()
+                        return@launch
+                    }
+                    serverSocket = socket
+                    localPort = socket.localPort
+                    _isServerRunning.value = true
+                    _statusMessage.value = "In ascolto sulla rete Wi-Fi locale (porta $localPort)..."
+                    registerNsdService(localPort)
+                    startNsdDiscovery()
+                }
+                while (session === current) {
                     val client = socket.accept()
                     launch { handleClient(client) }
                 }
             } catch (e: Exception) {
                 // accept() throws once stopP2P() closes the socket
-                if (_isServerRunning.value) {
+                if (session === current) {
                     _statusMessage.value = "Errore durante l'avvio P2P: ${e.localizedMessage}"
                 }
             }
         }
     }
 
+    @Synchronized
     fun stopP2P() {
+        session = null
         _isServerRunning.value = false
         runCatching { registrationListener?.let { nsdManager.unregisterService(it) } }
         runCatching { discoveryListener?.let { nsdManager.stopServiceDiscovery(it) } }
         runCatching { serverSocket?.close() }
+        runCatching { if (multicastLock.isHeld) multicastLock.release() }
         registrationListener = null
         discoveryListener = null
         serverSocket = null
+        synchronized(pendingResolves) {
+            pendingResolves.clear()
+            isResolving = false
+        }
         _discoveredPeers.value = emptyList()
         _statusMessage.value = "P2P Disattivato"
     }
@@ -176,23 +213,11 @@ class P2PSyncManager(
 
             override fun onServiceFound(service: NsdServiceInfo) {
                 if (service.serviceName.contains(deviceId)) return
-                @Suppress("DEPRECATION") // replacement (registerServiceInfoCallback) is API 34+
-                nsdManager.resolveService(service, object : NsdManager.ResolveListener {
-                    override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
-                    override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
-                        @Suppress("DEPRECATION")
-                        val ip = serviceInfo.host?.hostAddress ?: return
-                        val peer = PeerDevice(
-                            id = serviceInfo.serviceName,
-                            name = serviceInfo.serviceName.substringAfter("Paperclip_"),
-                            ip = ip,
-                            port = serviceInfo.port
-                        )
-                        _discoveredPeers.update { peers ->
-                            if (peers.any { it.id == peer.id }) peers else peers + peer
-                        }
-                    }
-                })
+                if (_discoveredPeers.value.any { it.id == service.serviceName }) return
+                synchronized(pendingResolves) {
+                    if (pendingResolves.none { it.serviceName == service.serviceName }) pendingResolves.addLast(service)
+                }
+                resolveNext()
             }
 
             override fun onServiceLost(service: NsdServiceInfo) {
@@ -209,6 +234,42 @@ class P2PSyncManager(
         }
         discoveryListener = listener
         nsdManager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
+    }
+
+    /** Resolves the next queued service, unless a resolve is already running. */
+    private fun resolveNext() {
+        val service = synchronized(pendingResolves) {
+            if (isResolving) return
+            pendingResolves.removeFirstOrNull()?.also { isResolving = true }
+        } ?: return
+
+        fun done() {
+            synchronized(pendingResolves) { isResolving = false }
+            resolveNext()
+        }
+
+        @Suppress("DEPRECATION") // replacement (registerServiceInfoCallback) is API 34+
+        nsdManager.resolveService(service, object : NsdManager.ResolveListener {
+            override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) = done()
+
+            override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
+                @Suppress("DEPRECATION")
+                val ip = serviceInfo.host?.hostAddress
+                // Also skips this device's own registrations left by an older app version
+                if (ip != null && ip != _localIpAddress.value) {
+                    val peer = PeerDevice(
+                        id = serviceInfo.serviceName,
+                        name = serviceInfo.serviceName.substringAfter("Paperclip_"),
+                        ip = ip,
+                        port = serviceInfo.port
+                    )
+                    _discoveredPeers.update { peers ->
+                        if (peers.any { it.id == peer.id }) peers else peers + peer
+                    }
+                }
+                done()
+            }
+        })
     }
 
     // endregion
@@ -439,5 +500,15 @@ class P2PSyncManager(
         const val STATUS_OK = "HTTP/1.1 200 OK"
         const val STATUS_NOT_FOUND = "HTTP/1.1 404 Not Found"
         val WIFI_INTERFACE_PREFIXES = listOf("wlan", "swlan", "ap")
+
+        /**
+         * Random suffix generated once per installation. Kept in noBackupFilesDir: restored onto
+         * another phone, a shared id would make the two devices ignore each other as "self".
+         */
+        fun stableIdSuffix(context: Context): String {
+            val file = File(context.noBackupFilesDir, "p2p_device_id")
+            runCatching { file.readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+            return UUID.randomUUID().toString().take(6).also { runCatching { file.writeText(it) } }
+        }
     }
 }

@@ -8,11 +8,15 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <!-- P2P sync: lets NSD receive other devices' mDNS answers on drivers that filter multicast -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Item reminders -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- P2P sync: Android 17+ blocks LAN traffic (NSD, sockets) without it; asked in P2PSyncScreen -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission
         android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation"
@@ -34,9 +38,13 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Paperclip">
 
+        <!-- configChanges="uiMode": a system light/dark switch is handled by Compose (PaperclipTheme
+             cross-fades) instead of recreating the activity, which left the status bar icons
+             in the old theme for about two seconds -->
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"
+            android:configChanges="uiMode"
             android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.Paperclip"
@@ -50,6 +58,7 @@
         <activity
             android:name=".ui.share.ShareReceiverActivity"
             android:exported="true"
+            android:configChanges="uiMode"
             android:label="Condividi su Paperclip"
             android:screenOrientation="portrait"
             android:theme="@style/Theme.Paperclip"

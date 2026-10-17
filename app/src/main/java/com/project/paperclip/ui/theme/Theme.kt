@@ -14,9 +14,10 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -57,20 +58,25 @@ fun PaperclipTheme(
         else -> LightColorScheme
     }
 
-    // Status and navigation bar icons follow the app theme, not only the system one
+    val colorScheme = animateColorScheme(targetScheme)
+
+    // Status and navigation bar icons follow the app theme, not only the system one. They can't
+    // fade, so they switch when the fading surface crosses mid-brightness: in step with the app
+    // instead of jumping at the start of the 450 ms cross-fade
+    val lightBars = colorScheme.surface.luminance() > 0.5f
     val activity = LocalActivity.current
     val view = LocalView.current
     if (!view.isInEditMode && activity != null) {
-        SideEffect {
+        LaunchedEffect(lightBars) {
             WindowCompat.getInsetsController(activity.window, view).apply {
-                isAppearanceLightStatusBars = !darkTheme
-                isAppearanceLightNavigationBars = !darkTheme
+                isAppearanceLightStatusBars = lightBars
+                isAppearanceLightNavigationBars = lightBars
             }
         }
     }
 
     MaterialTheme(
-        colorScheme = animateColorScheme(targetScheme),
+        colorScheme = colorScheme,
         content = content
     )
 }

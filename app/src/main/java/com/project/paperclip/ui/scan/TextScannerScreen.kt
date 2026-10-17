@@ -51,7 +51,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import com.project.paperclip.ui.components.AppTopBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -165,7 +165,7 @@ fun TextScannerScreen(
     if (reviewText != null) {
         Scaffold(
             topBar = {
-                TopAppBar(
+                AppTopBar(
                     title = { Text("Testo Riconosciuto") },
                     navigationIcon = {
                         IconButton(onClick = { recognizedText = null }) {

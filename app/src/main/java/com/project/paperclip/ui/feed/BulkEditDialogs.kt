@@ -23,8 +23,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import com.project.paperclip.ui.components.AppTopBar
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material3.AlertDialog
@@ -200,7 +199,7 @@ fun SelectionTopBar(
     onDeleteClick: () -> Unit,
     extraActions: @Composable RowScope.() -> Unit = {}
 ) {
-    TopAppBar(
+    AppTopBar(
         navigationIcon = {
             IconButton(onClick = onClear) {
                 Icon(Icons.Default.Close, contentDescription = "Annulla selezione")
@@ -227,9 +226,7 @@ fun SelectionTopBar(
                 Icon(Icons.Default.Delete, contentDescription = "Elimina", tint = MaterialTheme.colorScheme.error)
             }
         },
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer
-        ),
+        containerColor = MaterialTheme.colorScheme.secondaryContainer,
         modifier = Modifier.clip(RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp))
     )
 }

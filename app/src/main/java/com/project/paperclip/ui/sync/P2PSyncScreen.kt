@@ -1,5 +1,22 @@
 package com.project.paperclip.ui.sync
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,7 +50,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import com.project.paperclip.ui.components.AppTopBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.DisposableEffect
@@ -45,6 +62,8 @@ import androidx.compose.ui.unit.dp
 import com.project.paperclip.util.P2PSyncManager
 import com.project.paperclip.ui.components.readableWidth
 
+// ACCESS_LOCAL_NETWORK is requested only when missing, which happens only on Android 17+
+@SuppressLint("InlinedApi")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun P2PSyncScreen(
@@ -57,16 +76,33 @@ fun P2PSyncScreen(
     val statusMessage by p2pSyncManager.statusMessage.collectAsState()
     val localIpAddress by p2pSyncManager.localIpAddress.collectAsState()
 
-    DisposableEffect(Unit) {
-        p2pSyncManager.startP2P()
+    // Android 17+ blocks local network traffic (NSD, LAN sockets) until the user allows it
+    val context = LocalContext.current
+    fun localNetworkGranted() = Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+    var hasLocalNetwork by remember { mutableStateOf(localNetworkGranted()) }
+    val localNetworkLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        hasLocalNetwork = it
+    }
+    LaunchedEffect(Unit) {
+        if (!hasLocalNetwork) localNetworkLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+    }
+    // Back from the app settings, where it may have been allowed
+    LifecycleResumeEffect(Unit) {
+        hasLocalNetwork = localNetworkGranted()
+        onPauseOrDispose { }
+    }
+
+    DisposableEffect(hasLocalNetwork) {
+        if (hasLocalNetwork) p2pSyncManager.startP2P()
         onDispose {
-            p2pSyncManager.stopP2P()
+            if (hasLocalNetwork) p2pSyncManager.stopP2P()
         }
     }
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            AppTopBar(
                 title = { Text("Sincronizzazione Wi-Fi P2P") },
                 navigationIcon = {
                     IconButton(onClick = onBackClick) {
@@ -126,7 +162,11 @@ fun P2PSyncScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = if (isServerRunning) "P2P Attivo • In ascolto" else "Avvio P2P in corso...",
+                            text = when {
+                                !hasLocalNetwork -> "In attesa del permesso per la rete locale"
+                                isServerRunning -> "P2P Attivo • In ascolto"
+                                else -> "Avvio P2P in corso..."
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -135,6 +175,18 @@ fun P2PSyncScreen(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+
+            if (!hasLocalNetwork) {
+                LocalNetworkPermissionCard(
+                    onRequest = { localNetworkLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK) },
+                    onOpenSettings = {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri())
+                        )
+                    }
+                )
+                return@Column
+            }
 
             // Instructions Box
             Card(
@@ -270,6 +322,35 @@ fun P2PSyncScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Shown when "Nearby devices" (local network) access is denied: sync can't see or reach other devices. */
+@Composable
+private fun LocalNetworkPermissionCard(onRequest: () -> Unit, onOpenSettings: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "Accesso alla rete locale necessario",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Per trovare gli altri dispositivi Paperclip sulla stessa rete Wi-Fi e scambiare i dati, consenti a Paperclip l'accesso ai \"Dispositivi nelle vicinanze\".",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onRequest) { Text("Consenti") }
+                TextButton(onClick = onOpenSettings) { Text("Impostazioni") }
             }
         }
     }

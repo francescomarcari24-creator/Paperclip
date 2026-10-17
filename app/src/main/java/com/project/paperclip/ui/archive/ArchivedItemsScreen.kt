@@ -22,7 +22,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import com.project.paperclip.ui.components.AppTopBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -109,7 +109,7 @@ fun ArchivedItemsScreen(
                     }
                 )
             } else {
-                TopAppBar(
+                AppTopBar(
                     title = { Text("Archivio Storico (${archivedItems.size})") },
                     navigationIcon = {
                         IconButton(onClick = onBackClick) {
