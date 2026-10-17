@@ -1,0 +1,298 @@
+package com.project.paperclip.ui.navigation
+
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.project.paperclip.data.local.ThemeMode
+import com.project.paperclip.data.model.ItemType
+import com.project.paperclip.data.repository.ArchiveRepository
+import com.project.paperclip.security.SecurityManager
+import com.project.paperclip.security.SecurityPreferences
+import com.project.paperclip.ui.addedit.AddEditItemScreen
+import com.project.paperclip.ui.archive.ArchivedItemsScreen
+import com.project.paperclip.ui.detail.ItemDetailScreen
+import com.project.paperclip.ui.feed.FeedScreen
+import com.project.paperclip.ui.foldertag.FolderTagManagerScreen
+import com.project.paperclip.ui.lock.LockScreen
+import com.project.paperclip.ui.selection.ItemTypeSelectionScreen
+import com.project.paperclip.ui.settings.SettingsScreen
+import com.project.paperclip.ui.sync.P2PSyncScreen
+import com.project.paperclip.ui.viewmodel.AddEditViewModel
+import com.project.paperclip.ui.viewmodel.MainViewModel
+import com.project.paperclip.util.AudioPlayerManager
+import com.project.paperclip.util.P2PSyncManager
+
+object Destinations {
+    const val LOCK = "lock"
+    const val FEED = "feed"
+    const val TYPE_SELECTION = "type_selection"
+    const val ARCHIVED_ITEMS = "archived_items"
+    const val DETAIL = "detail/{itemId}"
+    const val ADD_EDIT = "add_edit?itemId={itemId}&initialType={initialType}&scan={scan}"
+    const val FOLDERS_TAGS = "folders_tags"
+    const val SETTINGS = "settings"
+    const val P2P_SYNC = "p2p_sync"
+
+    fun detailRoute(itemId: Long) = "detail/$itemId"
+    fun addEditRoute(itemId: Long = 0, initialType: String? = null, scan: Boolean = false): String {
+        val base = if (!initialType.isNullOrEmpty()) "add_edit?itemId=$itemId&initialType=$initialType" else "add_edit?itemId=$itemId"
+        return if (scan) "$base&scan=true" else base
+    }
+}
+
+@Composable
+fun PaperclipAppNav(
+    repository: ArchiveRepository,
+    mainViewModel: MainViewModel,
+    addEditViewModel: AddEditViewModel,
+    audioPlayerManager: AudioPlayerManager,
+    securityManager: SecurityManager,
+    securityPreferences: SecurityPreferences,
+    p2pSyncManager: P2PSyncManager,
+    onExportBackupClick: () -> Unit,
+    onImportBackupClick: () -> Unit
+) {
+    val navController = rememberNavController()
+    val isLockEnabledState by securityPreferences.isLockEnabledFlow.collectAsState(initial = null)
+    val isUnlocked by securityManager.isUnlocked.collectAsState()
+
+    if (isLockEnabledState == null) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator()
+            }
+        }
+        return
+    }
+
+    val isLockEnabled = isLockEnabledState ?: false
+    val startDestination = if (isLockEnabled && !isUnlocked) Destinations.LOCK else Destinations.FEED
+
+    val folders by mainViewModel.folders.collectAsState()
+    val tags by mainViewModel.tags.collectAsState()
+
+    NavHost(
+        navController = navController,
+        startDestination = startDestination,
+        // Forward navigation is the exact mirror of back navigation: the new screen slides in
+        // from the right over the current one, which drifts a quarter width to the left.
+        enterTransition = { slideInFromEnd() },
+        exitTransition = { slideOutBehind() },
+        // Back navigation: the current screen slides left-to-right, revealing the previous one
+        // beneath. No fades, so the preview of the previous screen is fully visible.
+        popEnterTransition = { slideInFromBehind() },
+        popExitTransition = { slideOutToEnd() },
+        // The predictive back gesture uses its own transitions (default: scale down to 70%),
+        // so it must be given the same slide to follow the finger horizontally.
+        predictivePopEnterTransition = { slideInFromBehind() },
+        predictivePopExitTransition = { slideOutToEnd() }
+    ) {
+        composable(Destinations.LOCK) {
+            LockScreen(
+                securityManager = securityManager,
+                securityPreferences = securityPreferences,
+                onUnlocked = {
+                    navController.navigate(Destinations.FEED) {
+                        popUpTo(Destinations.LOCK) { inclusive = true }
+                    }
+                }
+            )
+        }
+
+        composable(Destinations.FEED) {
+            FeedScreen(
+                viewModel = mainViewModel,
+                audioPlayerManager = audioPlayerManager,
+                onAddNewItemClick = {
+                    navController.navigate(Destinations.TYPE_SELECTION)
+                },
+                onItemClick = { itemId ->
+                    navController.navigate(Destinations.detailRoute(itemId))
+                },
+                onManageFoldersTagsClick = {
+                    navController.navigate(Destinations.FOLDERS_TAGS)
+                },
+                onOpenArchivedClick = {
+                    navController.navigate(Destinations.ARCHIVED_ITEMS)
+                },
+                onOpenSettingsClick = {
+                    navController.navigate(Destinations.SETTINGS)
+                }
+            )
+        }
+
+        composable(Destinations.TYPE_SELECTION) {
+            ItemTypeSelectionScreen(
+                onTypeSelected = { selectedType, startScan ->
+                    addEditViewModel.loadItem(0)
+                    addEditViewModel.itemType.value = selectedType
+                    navController.navigate(Destinations.addEditRoute(0, selectedType.name, startScan))
+                },
+                onBackClick = { navController.popBackStack() }
+            )
+        }
+
+        composable(Destinations.ARCHIVED_ITEMS) {
+            ArchivedItemsScreen(
+                viewModel = mainViewModel,
+                audioPlayerManager = audioPlayerManager,
+                onBackClick = { navController.popBackStack() },
+                onItemClick = { itemId ->
+                    navController.navigate(Destinations.detailRoute(itemId))
+                }
+            )
+        }
+
+        composable(
+            route = Destinations.DETAIL,
+            arguments = listOf(
+                navArgument("itemId") { type = NavType.LongType }
+            )
+        ) { backStackEntry ->
+            val itemId = backStackEntry.arguments?.getLong("itemId") ?: 0L
+            ItemDetailScreen(
+                itemId = itemId,
+                repository = repository,
+                mainViewModel = mainViewModel,
+                audioPlayerManager = audioPlayerManager,
+                onBackClick = { navController.popBackStack() },
+                onEditClick = { id ->
+                    addEditViewModel.loadItem(id)
+                    navController.navigate(Destinations.addEditRoute(id))
+                },
+                onItemDeleted = { navController.popBackStack() }
+            )
+        }
+
+        composable(
+            route = Destinations.ADD_EDIT,
+            arguments = listOf(
+                navArgument("itemId") {
+                    type = NavType.LongType
+                    defaultValue = 0L
+                },
+                navArgument("initialType") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument("scan") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                }
+            )
+        ) { backStackEntry ->
+            val itemId = backStackEntry.arguments?.getLong("itemId") ?: 0L
+            val initialTypeName = backStackEntry.arguments?.getString("initialType")
+            val startScan = backStackEntry.arguments?.getBoolean("scan") ?: false
+            val initialType = try {
+                if (!initialTypeName.isNullOrEmpty()) ItemType.valueOf(initialTypeName) else null
+            } catch (_: Exception) {
+                null
+            }
+
+            AddEditItemScreen(
+                viewModel = addEditViewModel,
+                folders = folders,
+                tags = tags,
+                itemId = itemId,
+                initialType = initialType,
+                startScan = startScan,
+                onBackClick = { navController.popBackStack() },
+                onSaved = {
+                    navController.navigate(Destinations.FEED) {
+                        popUpTo(Destinations.FEED) { inclusive = true }
+                    }
+                },
+                onExitToFeed = { navController.popBackStack(Destinations.FEED, inclusive = false) }
+            )
+        }
+
+        composable(Destinations.FOLDERS_TAGS) {
+            FolderTagManagerScreen(
+                viewModel = mainViewModel,
+                onBackClick = { navController.popBackStack() }
+            )
+        }
+
+        composable(Destinations.SETTINGS) {
+            val themeMode by mainViewModel.themeMode.collectAsState()
+            SettingsScreen(
+                themeMode = themeMode ?: ThemeMode.SYSTEM,
+                onThemeModeChange = mainViewModel::setThemeMode,
+                securityManager = securityManager,
+                securityPreferences = securityPreferences,
+                onBackClick = { navController.popBackStack() },
+                onExportBackupClick = onExportBackupClick,
+                onImportBackupClick = onImportBackupClick,
+                onOpenP2PSyncClick = {
+                    navController.navigate(Destinations.P2P_SYNC)
+                }
+            )
+        }
+
+        composable(Destinations.P2P_SYNC) {
+            P2PSyncScreen(
+                p2pSyncManager = p2pSyncManager,
+                onBackClick = { navController.popBackStack() }
+            )
+        }
+    }
+}
+
+private const val NAV_ANIM_MS = 380
+
+// Starts moving on the first frame (FastOutSlowIn starts from zero velocity, which reads as a
+// lag after tapping back) but at a moderate speed: the first frames also compose the screen
+// being revealed and often run late, and a steep start turns that delay into a visible jump.
+private val NAV_EASING = CubicBezierEasing(0.2f, 0.2f, 0f, 1f)
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.slideInFromEnd(): EnterTransition =
+    slideIntoContainer(
+        towards = AnimatedContentTransitionScope.SlideDirection.Start,
+        animationSpec = tween(NAV_ANIM_MS, easing = NAV_EASING)
+    )
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.slideOutBehind(): ExitTransition =
+    slideOutOfContainer(
+        towards = AnimatedContentTransitionScope.SlideDirection.Start,
+        animationSpec = tween(NAV_ANIM_MS, easing = NAV_EASING),
+        targetOffset = { it / 4 }
+    )
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.slideInFromBehind(): EnterTransition =
+    slideIntoContainer(
+        towards = AnimatedContentTransitionScope.SlideDirection.End,
+        animationSpec = tween(NAV_ANIM_MS, easing = NAV_EASING),
+        initialOffset = { it / 4 }
+    )
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.slideOutToEnd(): ExitTransition =
+    slideOutOfContainer(
+        towards = AnimatedContentTransitionScope.SlideDirection.End,
+        animationSpec = tween(NAV_ANIM_MS, easing = NAV_EASING)
+    )

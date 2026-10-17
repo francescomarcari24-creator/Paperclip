@@ -1,0 +1,423 @@
+package com.project.paperclip.ui.video
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.MediaController
+import android.widget.Toast
+import android.widget.VideoView
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Article
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.Article
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.TextDecrease
+import androidx.compose.material.icons.filled.TextIncrease
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
+import com.project.paperclip.util.AdBlocker
+import com.project.paperclip.util.ReaderMode
+import java.io.File
+import java.util.Locale
+
+object VideoUrlUtil {
+    fun getYouTubeVideoId(url: String): String? {
+        val clean = url.trim()
+        if (clean.contains("youtube.com/watch")) {
+            return clean.toUri().getQueryParameter("v")
+        }
+        if (clean.contains("youtu.be/")) {
+            val id = clean.substringAfterLast("/").substringBefore("?")
+            if (id.isNotEmpty()) return id
+        }
+        if (clean.contains("youtube.com/shorts/")) {
+            val id = clean.substringAfter("youtube.com/shorts/").substringBefore("?").substringBefore("/")
+            if (id.isNotEmpty()) return id
+        }
+        if (clean.contains("youtube.com/embed/")) {
+            val id = clean.substringAfter("youtube.com/embed/").substringBefore("?").substringBefore("/")
+            if (id.isNotEmpty()) return id
+        }
+        return null
+    }
+
+    fun getTargetVideoUrl(pathOrUrl: String): String {
+        val clean = pathOrUrl.trim()
+        val ytId = getYouTubeVideoId(clean)
+        if (ytId != null) {
+            return "https://m.youtube.com/watch?v=$ytId"
+        }
+        if (clean.contains("vimeo.com/") && !clean.contains("player.vimeo.com")) {
+            val videoId = clean.substringAfterLast("/").substringBefore("?")
+            if (videoId.all { it.isDigit() } && videoId.isNotEmpty()) {
+                return "https://player.vimeo.com/video/$videoId?autoplay=1"
+            }
+        }
+        return clean
+    }
+
+    fun isDirectVideoFile(pathOrUrl: String): Boolean {
+        if (!pathOrUrl.startsWith("http://") && !pathOrUrl.startsWith("https://")) {
+            return true // Local file path
+        }
+        val lower = pathOrUrl.lowercase()
+        return lower.endsWith(".mp4") || lower.endsWith(".m3u8") || lower.endsWith(".webm") ||
+               lower.endsWith(".mkv") || lower.endsWith(".mov") || lower.endsWith(".3gp")
+    }
+
+    fun isVideoLink(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val lower = url.lowercase()
+        return lower.contains("youtube.com") || lower.contains("youtu.be") ||
+               lower.contains("vimeo.com") || lower.contains("tiktok.com") ||
+               lower.contains("dailymotion.com") || lower.contains("twitch.tv") ||
+               isDirectVideoFile(url)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun InAppVideoViewerScreen(
+    videoPath: String,
+    title: String?,
+    onBackClick: () -> Unit
+) {
+    val context = LocalContext.current
+    var isLoading by remember { mutableStateOf(true) }
+    var webViewInstance by remember { mutableStateOf<WebView?>(null) }
+
+    val isDirect = VideoUrlUtil.isDirectVideoFile(videoPath)
+    val targetUrl = VideoUrlUtil.getTargetVideoUrl(videoPath)
+    // Reader mode only makes sense for web pages, not for video players
+    val readerAvailable = !isDirect && !VideoUrlUtil.isVideoLink(videoPath)
+
+    var readerHtml by remember { mutableStateOf<String?>(null) }
+    var isExtracting by remember { mutableStateOf(false) }
+    var readerTextZoom by remember { mutableIntStateOf(100) }
+    val colors = MaterialTheme.colorScheme
+    val readerColors = ReaderMode.Colors(
+        background = colors.surface.toCss(),
+        text = colors.onSurface.toCss(),
+        secondaryText = colors.onSurfaceVariant.toCss(),
+        link = colors.primary.toCss()
+    )
+
+    fun toggleReader() {
+        if (readerHtml != null) {
+            readerHtml = null
+            return
+        }
+        val webView = webViewInstance ?: return
+        isExtracting = true
+        webView.evaluateJavascript(ReaderMode.extractionScript(context)) { result ->
+            isExtracting = false
+            val article = ReaderMode.parseResult(result)
+            if (article != null) {
+                readerHtml = ReaderMode.buildHtml(article, readerColors)
+            } else {
+                Toast.makeText(context, "Modalità lettura non disponibile per questa pagina", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    BackHandler {
+        when {
+            readerHtml != null -> readerHtml = null
+            webViewInstance?.canGoBack() == true -> webViewInstance?.goBack()
+            else -> onBackClick()
+        }
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = Color.Black
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Top Bar
+            TopAppBar(
+                title = {
+                    Text(
+                        text = title ?: "Lettore Video In-App",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBackClick) {
+                        Icon(Icons.Default.Close, contentDescription = "Chiudi", tint = Color.White)
+                    }
+                },
+                actions = {
+                    if (readerHtml != null) {
+                        IconButton(onClick = { readerTextZoom = (readerTextZoom - READER_ZOOM_STEP).coerceAtLeast(READER_ZOOM_MIN) }) {
+                            Icon(Icons.Default.TextDecrease, contentDescription = "Testo più piccolo", tint = Color.White)
+                        }
+                        IconButton(onClick = { readerTextZoom = (readerTextZoom + READER_ZOOM_STEP).coerceAtMost(READER_ZOOM_MAX) }) {
+                            Icon(Icons.Default.TextIncrease, contentDescription = "Testo più grande", tint = Color.White)
+                        }
+                    }
+                    if (readerAvailable) {
+                        val readerEnabled = !isLoading && !isExtracting
+                        IconButton(onClick = ::toggleReader, enabled = readerEnabled) {
+                            Icon(
+                                imageVector = if (readerHtml != null) Icons.AutoMirrored.Filled.Article else Icons.AutoMirrored.Outlined.Article,
+                                contentDescription = if (readerHtml != null) "Esci dalla modalità lettura" else "Modalità lettura",
+                                tint = if (readerEnabled) Color.White else Color.Gray
+                            )
+                        }
+                    }
+                    if (!isDirect) {
+                        IconButton(onClick = {
+                            readerHtml = null
+                            webViewInstance?.reload()
+                        }) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Ricarica", tint = Color.White)
+                        }
+                        IconButton(onClick = {
+                            try {
+                                val intent = Intent(Intent.ACTION_VIEW, videoPath.toUri())
+                                context.startActivity(intent)
+                            } catch (_: Exception) {
+                                Toast.makeText(context, "Impossibile aprire il link esterno", Toast.LENGTH_SHORT).show()
+                            }
+                        }) {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Apri nel Browser", tint = Color.White)
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Black
+                )
+            )
+
+            if ((isLoading || isExtracting) && !isDirect) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = Color.DarkGray
+                )
+            }
+
+            // Video / Web Player Container
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .weight(1f)
+                    .background(Color.Black),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isDirect) {
+                    AndroidView(
+                        factory = { ctx ->
+                            VideoView(ctx).apply {
+                                val videoUri = if (videoPath.startsWith("http://") || videoPath.startsWith("https://")) {
+                                    videoPath.toUri()
+                                } else {
+                                    Uri.fromFile(File(videoPath))
+                                }
+
+                                val mediaController = MediaController(ctx)
+                                mediaController.setAnchorView(this)
+                                setMediaController(mediaController)
+
+                                setVideoURI(videoUri)
+                                setOnPreparedListener { mp ->
+                                    mp.isLooping = true
+                                    start()
+                                }
+                            }
+                        },
+                        onRelease = { it.stopPlayback() },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    // The page stays loaded under the reader, so leaving reader mode is instant
+                    AndroidView(
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                                @SuppressLint("SetJavaScriptEnabled")
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.mediaPlaybackRequiresUserGesture = false
+                                // Web pages never need the device's files, nor plain-http scripts on https pages
+                                settings.allowFileAccess = false
+                                settings.allowContentAccess = false
+                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                settings.useWideViewPort = true
+                                settings.loadWithOverviewMode = true
+                                // Popups opened by scripts are almost always ads
+                                settings.javaScriptCanOpenWindowsAutomatically = false
+                                settings.setSupportMultipleWindows(false)
+                                // Third-party cookies are used almost only for cross-site tracking
+                                CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                        isLoading = newProgress < 100
+                                    }
+                                }
+
+                                webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(
+                                        view: WebView?,
+                                        request: WebResourceRequest?
+                                    ): Boolean {
+                                        // Ad redirects (e.g. a tap on a hidden overlay) don't navigate away
+                                        return AdBlocker.isAdUrl(ctx, request?.url?.toString())
+                                    }
+
+                                    override fun shouldInterceptRequest(
+                                        view: WebView?,
+                                        request: WebResourceRequest
+                                    ): WebResourceResponse? =
+                                        AdBlocker.intercept(ctx, request) ?: super.shouldInterceptRequest(view, request)
+
+                                    override fun onPageCommitVisible(view: WebView?, url: String?) {
+                                        super.onPageCommitVisible(view, url)
+                                        view?.evaluateJavascript(AdBlocker.cosmeticScript, null)
+                                    }
+
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        super.onPageFinished(view, url)
+                                        view?.evaluateJavascript(AdBlocker.cosmeticScript, null)
+                                        if (url?.contains("youtube.com") == true) {
+                                            view?.evaluateJavascript(
+                                                """
+                                                (function() {
+                                                    var video = document.querySelector('video');
+                                                    if (video) { video.play(); }
+                                                })();
+                                                """.trimIndent(),
+                                                null
+                                            )
+                                        }
+                                    }
+                                }
+
+                                loadUrl(targetUrl)
+                                webViewInstance = this
+                            }
+                        },
+                        update = { webView ->
+                            webViewInstance = webView
+                        },
+                        // Without this the page keeps running (timers, audio, memory) after closing
+                        onRelease = { it.destroyCompletely() },
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    readerHtml?.let { html ->
+                        ReaderView(
+                            html = html,
+                            baseUrl = webViewInstance?.url ?: targetUrl,
+                            textZoom = readerTextZoom,
+                            backgroundColor = colors.surface,
+                            onLinkClick = { url ->
+                                readerHtml = null
+                                webViewInstance?.loadUrl(url)
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Script-free WebView showing the article extracted by [ReaderMode]. */
+@Composable
+private fun ReaderView(
+    html: String,
+    baseUrl: String,
+    textZoom: Int,
+    backgroundColor: Color,
+    onLinkClick: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val currentOnLinkClick by rememberUpdatedState(onLinkClick)
+    AndroidView(
+        factory = { ctx ->
+            WebView(ctx).apply {
+                setBackgroundColor(backgroundColor.toArgb())
+                // The article is static: no scripts, no access to the device
+                settings.javaScriptEnabled = false
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                        request?.url?.toString()?.let(currentOnLinkClick)
+                        return true
+                    }
+
+                    override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest): WebResourceResponse? =
+                        AdBlocker.intercept(ctx, request) ?: super.shouldInterceptRequest(view, request)
+                }
+                // The page's URL as base: relative image paths in the article still load
+                loadDataWithBaseURL(baseUrl, html, "text/html", "utf-8", null)
+            }
+        },
+        update = { it.settings.textZoom = textZoom },
+        onRelease = { it.destroyCompletely() },
+        modifier = modifier
+    )
+}
+
+private fun WebView.destroyCompletely() {
+    stopLoading()
+    onPause()
+    (parent as? ViewGroup)?.removeView(this)
+    removeAllViews()
+    destroy()
+}
+
+private fun Color.toCss(): String = String.format(Locale.ROOT, "#%06X", toArgb() and 0xFFFFFF)
+
+private const val READER_ZOOM_STEP = 15
+private const val READER_ZOOM_MIN = 70
+private const val READER_ZOOM_MAX = 200

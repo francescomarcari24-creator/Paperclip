@@ -1,0 +1,27 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+
+Paperclip is a single-module (`:app`) Android app for archiving personal content: links, photos, videos, audio recordings, notes, and checklists.
+
+**User-facing strings are Italian and hardcoded** in Kotlin (toasts, labels, status messages) rather than in `strings.xml`. New UI text should match.
+
+## Architecture
+
+**No DI framework. Manual wiring happens in `ui/MainActivity.kt`.** `onCreate` builds every singleton-like dependency: `PaperclipDatabase`, `ArchiveRepository`, `FileStorageManager`, the audio managers, `SecurityPreferences`/`SecurityManager`, `BackupManager`, and `P2PSyncManager`. It passes them into the `MainViewModel`/`AddEditViewModel` factories and into `PaperclipAppNav`. A new dependency needs to be created there and threaded through the navigation graph. `ui/share/ShareReceiverActivity.kt` is a second entry point (the `ACTION_SEND` target for text, image, video, and audio). It builds its own DB and repository instances separately.
+
+**Data layer** (`data/`):
+- Room DB `paperclip_database` holds the entities `ArchiveItem`, `Folder`, `Tag`, and `ItemTagCrossRef` (many-to-many between items and tags). `ArchiveItemWithDetails` is the relation used in most queries.
+- The DB is at `version = 1` with `fallbackToDestructiveMigration()` and `exportSchema = false`. A schema change wipes user data unless a real migration is added.
+- `ArchiveItem` is one polymorphic table keyed by `ItemType`. `contentUrl` holds a URL for LINK items and an absolute local file path for media items. Checklists are stored as JSON in `checklistJson` (Gson, via `Converters`).
+- `ArchiveRepository.saveItemWithTags` upserts the item and rewrites its tag cross-refs in one transaction. Use it instead of DAO calls when tags are involved.
+
+**Media storage:** all captured or imported media is copied into private storage at `filesDir/media/` (`util/FileStorageManager.kt`). Use `FileStorageManager.mediaDir(context)` and `resolveMediaFile(context, path)` rather than building paths by hand: stored absolute paths differ across devices, so lookups fall back to the file name inside `media/`. Exposure to other apps goes through the `FileProvider` (`${applicationId}.fileprovider`, `res/xml/file_paths.xml`). Capture happens in-app through CameraX (`ui/camera/`) and `AudioRecorderManager`, not through external camera intents.
+
+**Backup** (`util/BackupManager.kt`): on import, `contentUrl` paths that contain `/media/` are rewritten to the local media dir, because absolute paths differ across devices.
+
+**P2P sync** (`util/P2PSyncManager.kt`, `ui/sync/P2PSyncScreen.kt`): local-network sync with no server. Each device opens a `ServerSocket` on a random port and advertises/discovers `_paperclip-sync._tcp` over NSD. Sync is bidirectional: pull the remote payload, merge it (`mergePayload`), then push the local payload. The payload carries only DB rows; missing media files are downloaded via `GET /media/<name>`. Merge rules: items match on `(title, createdAt)` and the newer `updatedAt` wins; folders and tags match by name and their ids are remapped. This is why editing an item must preserve `createdAt` (`AddEditViewModel` keeps the loaded `originalItem`).
+
+**Security** (`security/`): `MainActivity` extends `FragmentActivity` because `BiometricPrompt` requires it.
