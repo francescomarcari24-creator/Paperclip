@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.background
@@ -370,9 +372,13 @@ private fun SettingsPage(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
+                    // Narrower than the screen: it sits where the round display is already tapering
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
                 )
             }
+            // Extra scroll room, so the last note can be brought up to the wide middle of the
+            // screen instead of stopping against the curved bottom edge and the page dots
+            item { Spacer(Modifier.height(48.dp)) }
         }
     }
 }
