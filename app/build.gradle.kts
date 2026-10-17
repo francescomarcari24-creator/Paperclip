@@ -18,6 +18,17 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        // Shared debug key checked into the (private) repo so every dev machine produces
+        // builds that install over each other without losing data
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         // Debuggable apps run without ART optimizations, which makes Compose navigation
         // animations stutter (60-80 ms first frames vs 12-27 ms). Set back to true when the
