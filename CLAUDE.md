@@ -8,6 +8,10 @@ Paperclip is a single-module (`:app`) Android app for archiving personal content
 
 **User-facing strings are Italian and hardcoded** in Kotlin (toasts, labels, status messages) rather than in `strings.xml`. New UI text should match.
 
+## Signing
+
+All build types (debug, release, perf) are signed with the shared debug key `app/debug.keystore`, which is committed to the repo (it's private) and configured in `app/build.gradle.kts` (`signingConfigs.debug`, default `android`/`androiddebugkey` credentials). This lets builds from any dev machine install over the app on the device without uninstalling it, which would wipe the user's archive. Don't switch back to the per-machine `~/.android/debug.keystore`. A separate release keystore is needed before any Play Store upload or before making the repo public.
+
 ## Architecture
 
 **No DI framework. Manual wiring happens in `ui/MainActivity.kt`.** `onCreate` builds every singleton-like dependency: `PaperclipDatabase`, `ArchiveRepository`, `FileStorageManager`, the audio managers, `SecurityPreferences`/`SecurityManager`, `BackupManager`, and `P2PSyncManager`. It passes them into the `MainViewModel`/`AddEditViewModel` factories and into `PaperclipAppNav`. A new dependency needs to be created there and threaded through the navigation graph. `ui/share/ShareReceiverActivity.kt` is a second entry point (the `ACTION_SEND` target for text, image, video, and audio). It builds its own DB and repository instances separately.
