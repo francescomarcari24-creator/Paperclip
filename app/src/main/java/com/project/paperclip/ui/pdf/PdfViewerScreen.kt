@@ -44,6 +44,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.BorderColor
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -134,9 +136,29 @@ fun PdfViewerScreen(
 
     // Kept here so quick successive edits build on each other, not on the saved (older) list
     var localHighlights by remember(pdfPath) { mutableStateOf(highlights) }
-    fun updateHighlights(newList: List<PdfHighlight>) {
+    fun applyHighlights(newList: List<PdfHighlight>) {
         localHighlights = newList
         onHighlightsChange?.invoke(newList)
+    }
+
+    // Undo/redo of this session's edits; each step keeps the whole list, which is small
+    val undoStack = remember(pdfPath) { mutableStateListOf<List<PdfHighlight>>() }
+    val redoStack = remember(pdfPath) { mutableStateListOf<List<PdfHighlight>>() }
+    fun updateHighlights(newList: List<PdfHighlight>) {
+        undoStack.add(localHighlights)
+        if (undoStack.size > MAX_UNDO_STEPS) undoStack.removeAt(0)
+        redoStack.clear()
+        applyHighlights(newList)
+    }
+    fun undo() {
+        val previous = undoStack.removeLastOrNull() ?: return
+        redoStack.add(localHighlights)
+        applyHighlights(previous)
+    }
+    fun redo() {
+        val next = redoStack.removeLastOrNull() ?: return
+        undoStack.add(localHighlights)
+        applyHighlights(next)
     }
 
     var highlightMode by rememberSaveable { mutableStateOf(false) }
@@ -206,6 +228,15 @@ fun PdfViewerScreen(
                     }
                 },
                 actions = {
+                    // While highlighting, undo/redo take the place of export and open, so the title keeps its room
+                    if (canHighlight && readyDocument != null && highlightMode) {
+                        IconButton(onClick = ::undo, enabled = undoStack.isNotEmpty()) {
+                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Annulla")
+                        }
+                        IconButton(onClick = ::redo, enabled = redoStack.isNotEmpty()) {
+                            Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Ripeti")
+                        }
+                    }
                     if (canHighlight && readyDocument != null) {
                         FilledIconToggleButton(
                             checked = highlightMode,
@@ -213,12 +244,16 @@ fun PdfViewerScreen(
                         ) {
                             Icon(Icons.Default.BorderColor, contentDescription = "Evidenzia")
                         }
-                        IconButton(onClick = { showExportDialog = true }) {
-                            Icon(Icons.Default.SaveAlt, contentDescription = "Esporta PDF evidenziato")
+                        if (!highlightMode) {
+                            IconButton(onClick = { showExportDialog = true }) {
+                                Icon(Icons.Default.SaveAlt, contentDescription = "Esporta PDF evidenziato")
+                            }
                         }
                     }
-                    IconButton(onClick = { openPdfExternally(context, pdfPath) }) {
-                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Apri con un'altra app")
+                    if (!highlightMode) {
+                        IconButton(onClick = { openPdfExternally(context, pdfPath) }) {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Apri con un'altra app")
+                        }
                     }
                 }
             )
@@ -732,3 +767,5 @@ private const val FREEHAND_WIDTH = 14f
 private const val MIN_STROKE_STEP = 1.5f
 /** Extra reach around freehand strokes when tapping them, in PDF points. */
 private const val HIT_TOLERANCE = 4f
+/** Highlight edits that can be undone while the PDF is open. */
+private const val MAX_UNDO_STEPS = 100
