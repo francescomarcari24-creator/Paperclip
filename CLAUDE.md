@@ -14,7 +14,7 @@ Paperclip is a single-module (`:app`) Android app for archiving personal content
 
 **Data layer** (`data/`):
 - Room DB `paperclip_database` holds the entities `ArchiveItem`, `Folder`, `Tag`, and `ItemTagCrossRef` (many-to-many between items and tags). `ArchiveItemWithDetails` is the relation used in most queries.
-- The DB is at `version = 1` with `fallbackToDestructiveMigration()` and `exportSchema = false`. A schema change wipes user data unless a real migration is added.
+- The DB is at `version = 2` with `exportSchema = false`. Migrations live in `PaperclipDatabase` (`MIGRATION_1_2` adds `highlightsJson` for PDF highlights). `fallbackToDestructiveMigration(dropAllTables = true)` is still the fallback, so a schema change wipes user data unless a matching migration is added.
 - `ArchiveItem` is one polymorphic table keyed by `ItemType`. `contentUrl` holds a URL for LINK items and an absolute local file path for media items. Checklists are stored as JSON in `checklistJson` (Gson, via `Converters`).
 - `ArchiveRepository.saveItemWithTags` upserts the item and rewrites its tag cross-refs in one transaction. Use it instead of DAO calls when tags are involved.
 
