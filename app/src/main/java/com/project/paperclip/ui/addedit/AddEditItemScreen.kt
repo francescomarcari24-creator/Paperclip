@@ -3,6 +3,9 @@ package com.project.paperclip.ui.addedit
 import android.Manifest
 import android.content.pm.PackageManager
 import android.widget.Toast
+import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -125,7 +128,7 @@ fun AddEditItemScreen(
     tags: List<Tag>,
     itemId: Long = 0,
     initialType: ItemType? = null,
-    startScan: Boolean = false,
+    openTool: Boolean = false,
     onBackClick: () -> Unit,
     onSaved: () -> Unit,
     /** Leaves the form for the item list without saving, skipping the type selection. */
@@ -158,7 +161,7 @@ fun AddEditItemScreen(
     var showDrawingScreen by rememberSaveable { mutableStateOf(false) }
     var autoDrawHandled by rememberSaveable { mutableStateOf(false) }
     // The dedicated "scan text" entry opens the scanner once, not on every return to this screen
-    var autoScanHandled by rememberSaveable { mutableStateOf(false) }
+    var autoToolHandled by rememberSaveable { mutableStateOf(false) }
 
     // Reset the form only once the screen has left the composition, i.e. after the exit
     // animation: resetting earlier switches the type back to NOTE while it is still sliding out.
@@ -287,10 +290,29 @@ fun AddEditItemScreen(
         deniedMessage = "Permesso fotocamera necessario per scansionare il testo"
     ) { showTextScannerScreen = true }
 
-    LaunchedEffect(startScan) {
-        if (startScan && itemId == 0L && !autoScanHandled) {
-            autoScanHandled = true
-            openTextScanner()
+    // Audio files: the formats Android plays (MP3, AAC/M4A, WAV, OGG/Opus, FLAC, AMR, 3GP, MIDI…).
+    // Some providers label OGG and FLAC as application/*, so those types are listed too
+    val audioScope = rememberCoroutineScope()
+    val audioPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            audioScope.launch {
+                if (!viewModel.onAudioFileSelected(uri)) {
+                    Toast.makeText(context, "Formato audio non supportato o file danneggiato", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+    val openAudioFilePicker = { audioPickerLauncher.launch(AUDIO_MIME_TYPES) }
+
+    LaunchedEffect(openTool) {
+        if (openTool && itemId == 0L && !autoToolHandled) {
+            autoToolHandled = true
+            when (initialType) {
+                ItemType.AUDIO -> openAudioFilePicker()
+                else -> openTextScanner()
+            }
         }
     }
 
@@ -324,7 +346,7 @@ fun AddEditItemScreen(
         ItemType.LINK -> "Link Web"
         ItemType.PHOTO -> "Immagine"
         ItemType.VIDEO -> "Video"
-        ItemType.AUDIO -> "Registrazione Audio"
+        ItemType.AUDIO -> "Audio"
         ItemType.CHECKLIST -> "Checklist"
         ItemType.DRAWING -> "Disegno"
         ItemType.PDF -> "Documento PDF"
@@ -535,7 +557,7 @@ fun AddEditItemScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = if (!contentUrl.isNullOrEmpty()) "Audio Registrato Pronto" else "Registratore Vocale",
+                                text = if (!contentUrl.isNullOrEmpty()) "Audio Pronto" else "Registra o Importa Audio",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                             )
                             Spacer(modifier = Modifier.height(12.dp))
@@ -558,7 +580,7 @@ fun AddEditItemScreen(
                                         contentDescription = null
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text(if (isThisPlaying) "Metti in Pausa" else "Ascolta Registrazione")
+                                    Text(if (isThisPlaying) "Metti in Pausa" else "Ascolta Audio")
                                 }
 
                                 Spacer(modifier = Modifier.height(8.dp))
@@ -571,6 +593,14 @@ fun AddEditItemScreen(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text("Registra di Nuovo")
                                 }
+                                OutlinedButton(
+                                    onClick = openAudioFilePicker,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Default.AudioFile, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Scegli un Altro File")
+                                }
                             } else {
                                 Button(
                                     onClick = { openAudioRecording() },
@@ -580,6 +610,21 @@ fun AddEditItemScreen(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text("Apri Registratore Vocale")
                                 }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                OutlinedButton(
+                                    onClick = openAudioFilePicker,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Default.AudioFile, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Scegli File Audio")
+                                }
+                                Text(
+                                    text = "MP3, M4A/AAC, WAV, OGG, Opus, FLAC, AMR, 3GP, MIDI",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 6.dp)
+                                )
                             }
                         }
                     }
@@ -1024,3 +1069,6 @@ private fun rememberPermissionGatedAction(
 }
 
 private const val PDF_MIME_TYPE = "application/pdf"
+
+/** Audio formats for the file picker; OGG and FLAC are sometimes labelled as application types by providers. */
+private val AUDIO_MIME_TYPES = arrayOf("audio/*", "application/ogg", "application/x-flac", "application/flac")

@@ -49,15 +49,15 @@ object Destinations {
     const val TYPE_SELECTION = "type_selection"
     const val ARCHIVED_ITEMS = "archived_items"
     const val DETAIL = "detail/{itemId}"
-    const val ADD_EDIT = "add_edit?itemId={itemId}&initialType={initialType}&scan={scan}"
+    const val ADD_EDIT = "add_edit?itemId={itemId}&initialType={initialType}&tool={tool}"
     const val FOLDERS_TAGS = "folders_tags"
     const val SETTINGS = "settings"
     const val P2P_SYNC = "p2p_sync"
 
     fun detailRoute(itemId: Long) = "detail/$itemId"
-    fun addEditRoute(itemId: Long = 0, initialType: String? = null, scan: Boolean = false): String {
+    fun addEditRoute(itemId: Long = 0, initialType: String? = null, tool: Boolean = false): String {
         val base = if (!initialType.isNullOrEmpty()) "add_edit?itemId=$itemId&initialType=$initialType" else "add_edit?itemId=$itemId"
-        return if (scan) "$base&scan=true" else base
+        return if (tool) "$base&tool=true" else base
     }
 }
 
@@ -162,10 +162,10 @@ fun PaperclipAppNav(
 
         composable(Destinations.TYPE_SELECTION) {
             ItemTypeSelectionScreen(
-                onTypeSelected = { selectedType, startScan ->
+                onTypeSelected = { selectedType, openTool ->
                     addEditViewModel.loadItem(0)
                     addEditViewModel.itemType.value = selectedType
-                    navController.navigate(Destinations.addEditRoute(0, selectedType.name, startScan))
+                    navController.navigate(Destinations.addEditRoute(0, selectedType.name, openTool))
                 },
                 onBackClick = { navController.popBackStack() }
             )
@@ -215,7 +215,7 @@ fun PaperclipAppNav(
                     nullable = true
                     defaultValue = null
                 },
-                navArgument("scan") {
+                navArgument("tool") {
                     type = NavType.BoolType
                     defaultValue = false
                 }
@@ -223,7 +223,7 @@ fun PaperclipAppNav(
         ) { backStackEntry ->
             val itemId = backStackEntry.arguments?.getLong("itemId") ?: 0L
             val initialTypeName = backStackEntry.arguments?.getString("initialType")
-            val startScan = backStackEntry.arguments?.getBoolean("scan") ?: false
+            val openTool = backStackEntry.arguments?.getBoolean("tool") ?: false
             val initialType = try {
                 if (!initialTypeName.isNullOrEmpty()) ItemType.valueOf(initialTypeName) else null
             } catch (_: Exception) {
@@ -236,7 +236,7 @@ fun PaperclipAppNav(
                 tags = tags,
                 itemId = itemId,
                 initialType = initialType,
-                startScan = startScan,
+                openTool = openTool,
                 onBackClick = { navController.popBackStack() },
                 onSaved = {
                     navController.navigate(Destinations.FEED) {

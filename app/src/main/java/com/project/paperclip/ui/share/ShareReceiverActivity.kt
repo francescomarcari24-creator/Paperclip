@@ -134,12 +134,12 @@ class ShareReceiverActivity : ComponentActivity() {
         val itemType = when {
             mimeType.startsWith("image/") -> ItemType.PHOTO
             mimeType.startsWith("video/") -> ItemType.VIDEO
-            mimeType.startsWith("audio/") -> ItemType.AUDIO
+            mimeType.startsWith("audio/") || mimeType in AUDIO_APPLICATION_TYPES -> ItemType.AUDIO
             mimeType == "application/pdf" -> ItemType.PDF
             else -> ItemType.NOTE
         }
         // A document's file name is usually a better title than the generic default
-        val fileTitle = if (itemType == ItemType.PDF) {
+        val fileTitle = if (itemType == ItemType.PDF || itemType == ItemType.AUDIO) {
             FileStorageManager(this).getDisplayName(uri)?.substringBeforeLast('.')
         } else null
 
@@ -205,6 +205,7 @@ fun ShareSaveSheet(
     var description by remember { mutableStateOf(initialDesc ?: "") }
     var contentUrl by remember { mutableStateOf(initialUrl) }
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
+    var audioDurationMs by remember { mutableStateOf<Long?>(null) }
     var isLoading by remember { mutableStateOf(isLoadingPreview) }
     var isSaving by remember { mutableStateOf(false) }
 
@@ -231,6 +232,10 @@ fun ShareSaveSheet(
             isLoading = true
             val savedPath = fileStorageManager.saveUriToPrivateStorage(initialUri)
             contentUrl = savedPath
+            // Shown on the card and the detail screen, like for in-app recordings
+            if (initialType == ItemType.AUDIO && savedPath != null) {
+                audioDurationMs = fileStorageManager.audioDurationMs(savedPath)
+            }
             isLoading = false
         }
     }
@@ -389,6 +394,7 @@ fun ShareSaveSheet(
                                     itemType = initialType,
                                     contentUrl = contentUrl,
                                     previewImageUrl = previewImageUrl,
+                                    audioDurationMs = audioDurationMs,
                                     folderId = selectedFolder?.id
                                 )
                                 repository.saveItemWithTags(item, selectedTagIds.toList())
@@ -404,3 +410,6 @@ fun ShareSaveSheet(
         }
     }
 }
+
+/** OGG and FLAC as some file managers share them, instead of audio/... */
+private val AUDIO_APPLICATION_TYPES = setOf("application/ogg", "application/x-flac", "application/flac")

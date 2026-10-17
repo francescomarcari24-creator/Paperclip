@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.automirrored.filled.Notes
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.DocumentScanner
@@ -52,14 +53,14 @@ data class ItemTypeOption(
     val title: String,
     val subtitle: String,
     val icon: ImageVector,
-    /** Opens the text scanner right away (the item is still a [ItemType.NOTE]). */
-    val startScan: Boolean = false
+    /** Opens the entry's tool right away: the text scanner for a note, the file picker for audio. */
+    val openTool: Boolean = false
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ItemTypeSelectionScreen(
-    onTypeSelected: (type: ItemType, startScan: Boolean) -> Unit,
+    onTypeSelected: (type: ItemType, openTool: Boolean) -> Unit,
     onBackClick: () -> Unit
 ) {
     val options = listOf(
@@ -74,7 +75,7 @@ fun ItemTypeSelectionScreen(
             title = "Scansiona Testo",
             subtitle = "Inquadra un documento e trasformalo in una nota di testo",
             icon = Icons.Default.DocumentScanner,
-            startScan = true
+            openTool = true
         ),
         ItemTypeOption(
             type = ItemType.LINK,
@@ -99,6 +100,13 @@ fun ItemTypeSelectionScreen(
             title = "Registrazione Audio",
             subtitle = "Apri il registratore vocale e incidi una nota",
             icon = MicFilled
+        ),
+        ItemTypeOption(
+            type = ItemType.AUDIO,
+            title = "File Audio",
+            subtitle = "Importa un audio dai file del dispositivo: MP3, M4A, WAV, OGG, FLAC e altri",
+            icon = Icons.Default.AudioFile,
+            openTool = true
         ),
         ItemTypeOption(
             type = ItemType.PDF,
@@ -154,7 +162,7 @@ fun ItemTypeSelectionScreen(
             ) {
                 items(options) { option ->
                     Card(
-                        onClick = { onTypeSelected(option.type, option.startScan) },
+                        onClick = { onTypeSelected(option.type, option.openTool) },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(

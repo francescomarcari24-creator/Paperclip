@@ -2,6 +2,7 @@ package com.project.paperclip.util
 
 import android.content.ContentValues
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -132,7 +133,31 @@ class FileStorageManager(private val context: Context) {
         }
     }
 
+    /**
+     * Duration of an audio file in milliseconds, or null if Android can't read it: the format is
+     * unsupported or the file is damaged.
+     */
+    fun audioDurationMs(filePath: String): Long? = try {
+        MediaMetadataRetriever().run {
+            try {
+                setDataSource(filePath)
+                // A file with no audio track (e.g. a renamed document) isn't playable either
+                if (extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) != "yes") null
+                else extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.takeIf { it > 0 }
+            } finally {
+                release()
+            }
+        }
+    } catch (e: Exception) {
+        null
+    }
+
     private fun getExtensionFromUri(uri: Uri): String {
+        // The original name is the most reliable for audio: providers often report a generic or
+        // unmapped type for .opus, .amr, .flac, .m4a…
+        getDisplayName(uri)?.substringAfterLast('.', "")?.lowercase()
+            ?.takeIf { it.length in 1..5 && it.all(Char::isLetterOrDigit) }
+            ?.let { return it }
         context.contentResolver.getType(uri)
             ?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
             ?.takeIf { it.isNotEmpty() }

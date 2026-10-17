@@ -1,0 +1,233 @@
+package com.project.paperclip.wear
+
+import com.google.android.gms.tasks.Task
+import android.net.Uri
+import com.google.android.gms.tasks.TaskCompletionSource
+import com.google.android.gms.wearable.ChannelClient
+import com.google.android.gms.wearable.Wearable
+import com.google.android.gms.wearable.WearableListenerService
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import com.project.paperclip.data.local.Converters
+import com.project.paperclip.data.local.PaperclipDatabase
+import com.project.paperclip.data.model.ArchiveItem
+import com.project.paperclip.data.model.ChecklistItem
+import com.project.paperclip.data.model.ItemType
+import com.project.paperclip.data.repository.ArchiveRepository
+import com.project.paperclip.reminder.ReminderScheduler
+import com.project.paperclip.security.SecurityPreferences
+import com.project.paperclip.util.FileStorageManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Answers the Wear OS app (module `:wear`, `PhoneClient`) over the Data Layer: the archive stays
+ * on the phone, the watch reads the feed and single items and sends changes. Request paths and
+ * JSON fields must match `PhoneClient`. Changes have the same side effects as in the phone UI
+ * (`MainViewModel`): reminders are rescheduled, deleted items lose their files and alarms.
+ */
+class WearSyncService : WearableListenerService() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val repository by lazy { ArchiveRepository(PaperclipDatabase.getDatabase(applicationContext)) }
+    private val converters = Converters()
+
+    override fun onRequest(nodeId: String, path: String, request: ByteArray): Task<ByteArray> {
+        val result = TaskCompletionSource<ByteArray>()
+        scope.launch {
+            try {
+                // With the PIN lock on, the archive isn't shown or changed outside the unlocked app
+                val reply = if (SecurityPreferences(applicationContext).isLockEnabledFlow.first()) {
+                    JSONObject().put("locked", true).put("ok", false)
+                } else {
+                    val body = if (request.isEmpty()) JSONObject() else JSONObject(String(request))
+                    when (path) {
+                        PATH_FEED -> feed()
+                        PATH_ITEM -> item(body.getLong("id"))
+                        PATH_ADD -> add(body)
+                        PATH_UPDATE -> update(body)
+                        else -> JSONObject().put("error", "unknown path")
+                    }
+                }
+                result.setResult(reply.toString().toByteArray())
+            } catch (e: Exception) {
+                result.setException(e)
+            }
+        }
+        return result.task
+    }
+
+    /**
+     * A recording sent from the watch: too big for a message, it arrives on a channel. The file
+     * is written into the media folder; the item is created once the whole file has arrived.
+     */
+    override fun onChannelOpened(channel: ChannelClient.Channel) {
+        if (!channel.path.startsWith(PATH_AUDIO_PREFIX)) return
+        val file = FileStorageManager(applicationContext).createAudioOutputFile()
+        pendingAudio[channel.key()] = file
+        Wearable.getChannelClient(applicationContext).receiveFile(channel, Uri.fromFile(file), false)
+    }
+
+    override fun onInputClosed(channel: ChannelClient.Channel, closeReason: Int, appSpecificErrorCode: Int) {
+        val file = pendingAudio.remove(channel.key()) ?: return
+        scope.launch {
+            val storage = FileStorageManager(applicationContext)
+            val duration = storage.audioDurationMs(file.absolutePath)
+            val locked = SecurityPreferences(applicationContext).isLockEnabledFlow.first()
+            if (closeReason != ChannelClient.ChannelCallback.CLOSE_REASON_NORMAL || duration == null || locked) {
+                // Interrupted transfer, unreadable file, or the archive is locked: nothing is saved
+                file.delete()
+                return@launch
+            }
+            repository.saveItemWithTags(
+                ArchiveItem(
+                    title = "Audio dall'orologio · " + SimpleDateFormat("d MMM HH:mm", Locale.ITALIAN).format(Date()),
+                    itemType = ItemType.AUDIO,
+                    contentUrl = file.absolutePath,
+                    audioDurationMs = duration
+                ),
+                emptyList()
+            )
+        }
+    }
+
+    private fun ChannelClient.Channel.key() = "$nodeId$path"
+
+    private suspend fun feed(): JSONObject {
+        val items = JSONArray()
+        // Same order as the phone feed: pinned first, newest first; archived items excluded
+        repository.getFilteredItemsFlow().first()
+            .filter { it.item.itemType !in PHONE_ONLY_TYPES }
+            .take(MAX_FEED_ITEMS)
+            .forEach { details ->
+                val item = details.item
+                items.put(
+                    JSONObject()
+                        .put("id", item.id)
+                        .put("title", item.title)
+                        .put("type", item.itemType.name)
+                        .put("snippet", snippet(item))
+                        .put("pinned", item.isPinned)
+                )
+            }
+        return JSONObject().put("locked", false).put("items", items)
+    }
+
+    /** Everything the watch's detail screen shows. */
+    private suspend fun item(id: Long): JSONObject {
+        val item = loadItem(id) ?: return JSONObject().put("ok", false).put("error", "not found")
+        val checklist = JSONArray()
+        converters.toChecklistItems(item.checklistJson).forEach {
+            checklist.put(JSONObject().put("id", it.id).put("text", it.text).put("checked", it.isChecked))
+        }
+        return JSONObject()
+            .put("ok", true)
+            .put("id", item.id)
+            .put("title", item.title)
+            .put("type", item.itemType.name)
+            .put("description", item.description)
+            .put("checklist", checklist)
+            .put("pinned", item.isPinned)
+            .put("createdAt", item.createdAt)
+            .put("reminderMinutes", item.reminderMinutes ?: JSONObject.NULL)
+            .put("reminderDays", item.reminderDays)
+    }
+
+    private suspend fun add(body: JSONObject): JSONObject {
+        val type = if (body.optString("type") == "CHECKLIST") ItemType.CHECKLIST else ItemType.NOTE
+        val text = body.optString("text").trim()
+        if (text.isEmpty()) return JSONObject().put("ok", false)
+        val item = ArchiveItem(
+            title = body.optString("title").ifBlank { if (type == ItemType.CHECKLIST) "Checklist" else "Nota" },
+            itemType = type,
+            description = if (type == ItemType.NOTE) text else null,
+            checklistJson = if (type == ItemType.CHECKLIST) {
+                converters.fromChecklistItems(listOf(ChecklistItem(text = text)))
+            } else null
+        )
+        val id = repository.saveItemWithTags(item, emptyList())
+        return JSONObject().put("ok", true).put("id", id)
+    }
+
+    /** One change from the watch's detail screen, named by "op". */
+    private suspend fun update(body: JSONObject): JSONObject {
+        val item = loadItem(body.getLong("id")) ?: return JSONObject().put("ok", false)
+        when (body.getString("op")) {
+            "pin" -> repository.updateItem(item.copy(isPinned = body.getBoolean("pinned")))
+            "archive" -> repository.updateItem(item.copy(isArchived = true))
+            "title" -> body.optString("title").trim().takeIf { it.isNotEmpty() }?.let {
+                repository.updateItem(item.copy(title = it))
+            }
+            "description" -> repository.updateItem(item.copy(description = body.optString("description").trim().ifEmpty { null }))
+            "check" -> {
+                val checkId = body.getString("checkId")
+                val checked = body.getBoolean("checked")
+                val list = converters.toChecklistItems(item.checklistJson).map {
+                    if (it.id == checkId) it.copy(isChecked = checked) else it
+                }
+                repository.updateItem(item.copy(checklistJson = converters.fromChecklistItems(list)))
+            }
+            "addCheck" -> body.optString("text").trim().takeIf { it.isNotEmpty() }?.let { text ->
+                val list = converters.toChecklistItems(item.checklistJson) + ChecklistItem(text = text)
+                repository.updateItem(item.copy(checklistJson = converters.fromChecklistItems(list)))
+            }
+            "reminder" -> {
+                val minutes = if (body.isNull("minutes")) null else body.getInt("minutes")
+                val updated = item.copy(
+                    reminderMinutes = minutes,
+                    reminderDays = if (minutes == null) 0 else body.optInt("days")
+                )
+                repository.updateItem(updated)
+                ReminderScheduler(applicationContext).schedule(updated)
+            }
+            "delete" -> {
+                if (item.itemType in MEDIA_TYPES) FileStorageManager(applicationContext).deleteFile(item.contentUrl)
+                repository.deleteItem(item)
+                ReminderScheduler(applicationContext).cancel(item.id)
+            }
+            else -> return JSONObject().put("ok", false).put("error", "unknown op")
+        }
+        return JSONObject().put("ok", true)
+    }
+
+    /** The item if the watch may see it: phone-only types are refused here too. */
+    private suspend fun loadItem(id: Long): ArchiveItem? =
+        repository.getItemWithDetailsById(id)?.item?.takeIf { it.itemType !in PHONE_ONLY_TYPES }
+
+    /** A short text the watch can show under the title. */
+    private fun snippet(item: ArchiveItem): String? = when (item.itemType) {
+        ItemType.CHECKLIST -> converters.toChecklistItems(item.checklistJson).let { list ->
+            if (list.isEmpty()) null else "${list.count { it.isChecked }} di ${list.size} completati"
+        }
+        else -> item.description
+    }?.take(MAX_SNIPPET_LENGTH)
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private companion object {
+        const val PATH_FEED = "/paperclip/feed"
+        const val PATH_ITEM = "/paperclip/item"
+        const val PATH_ADD = "/paperclip/add"
+        const val PATH_UPDATE = "/paperclip/update"
+        /** Channel path of a recording: the prefix plus a unique id from the watch. */
+        const val PATH_AUDIO_PREFIX = "/paperclip/audio/"
+        /** Recordings being received, by channel; the service may get a new instance per event. */
+        val pendingAudio = java.util.concurrent.ConcurrentHashMap<String, java.io.File>()
+        const val MAX_FEED_ITEMS = 30
+        const val MAX_SNIPPET_LENGTH = 140
+        /** Never sent to the watch: they need the phone's screen and apps to be used. */
+        val PHONE_ONLY_TYPES = setOf(ItemType.VIDEO, ItemType.PDF, ItemType.LINK, ItemType.DRAWING)
+        /** Items whose contentUrl is a file of the app's (same set as MainViewModel). */
+        val MEDIA_TYPES = setOf(ItemType.PHOTO, ItemType.VIDEO, ItemType.AUDIO, ItemType.DRAWING, ItemType.PDF)
+    }
+}

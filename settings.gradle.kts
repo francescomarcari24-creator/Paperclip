@@ -24,3 +24,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "Paperclip"
 include(":app")
+// Wear OS companion: same applicationId and signing key as :app, data through the phone (Data Layer)
+include(":wear")

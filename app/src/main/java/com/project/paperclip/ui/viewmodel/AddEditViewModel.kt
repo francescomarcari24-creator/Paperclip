@@ -123,6 +123,33 @@ class AddEditViewModel(
         }
     }
 
+    /**
+     * Imports an audio file chosen from the device. Returns false, keeping the current audio, if
+     * the copy fails or Android can't play the format.
+     */
+    suspend fun onAudioFileSelected(uri: Uri): Boolean {
+        isLoading.value = true
+        try {
+            val path = fileStorageManager.saveUriToPrivateStorage(uri) ?: return false
+            val duration = fileStorageManager.audioDurationMs(path)
+            if (duration == null) {
+                fileStorageManager.deleteFile(path)
+                return false
+            }
+            // A previously imported file not yet saved with the item is replaced
+            if (contentUrl.value != originalItem?.contentUrl) fileStorageManager.deleteFile(contentUrl.value)
+            if (title.value.isBlank()) {
+                fileStorageManager.getDisplayName(uri)?.let { title.value = it.substringBeforeLast('.') }
+            }
+            itemType.value = ItemType.AUDIO
+            contentUrl.value = path
+            audioDurationMs.value = duration
+            return true
+        } finally {
+            isLoading.value = false
+        }
+    }
+
     fun onMediaCaptured(path: String, type: ItemType) {
         itemType.value = type
         contentUrl.value = path

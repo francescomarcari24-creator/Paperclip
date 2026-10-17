@@ -133,6 +133,8 @@ dependencies {
     implementation(libs.jsoup)
     implementation(libs.gson)
     implementation(libs.material.color.utilities)
+    // Answers the Wear OS app (module :wear)
+    implementation(libs.play.services.wearable)
 
     // Writes highlight annotations into exported PDFs
     implementation(libs.pdfbox.android)

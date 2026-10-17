@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launcher icon colors, as in the phone app -->
+<resources>
+    <color name="ic_launcher_bg">#FFEADDFF</color>
+    <color name="ic_launcher_fg">#FF4F378B</color>
+</resources>
