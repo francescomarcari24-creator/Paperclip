@@ -285,14 +285,15 @@ fun FeedCard(
                                     .align(Alignment.BottomStart)
                                     .padding(8.dp)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(MaterialTheme.colorScheme.error)
+                                    // App color (Material You on Android 12+), solid to stay readable over the cover
+                                    .background(MaterialTheme.colorScheme.primary)
                                     .padding(horizontal = 8.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     Icons.Default.PictureAsPdf,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onError,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -305,7 +306,7 @@ fun FeedCard(
                                         1 -> "PDF · 1 evidenziazione"
                                         else -> "PDF · $highlightCount evidenziazioni"
                                     },
-                                    color = MaterialTheme.colorScheme.onError,
+                                    color = MaterialTheme.colorScheme.onPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
                                 )
