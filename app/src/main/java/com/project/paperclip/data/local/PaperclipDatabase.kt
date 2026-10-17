@@ -19,7 +19,7 @@ import com.project.paperclip.data.model.Tag
         Tag::class,
         ItemTagCrossRef::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -37,6 +37,14 @@ abstract class PaperclipDatabase : RoomDatabase() {
             }
         }
 
+        /** Item reminders. */
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE archive_items ADD COLUMN reminderMinutes INTEGER")
+                db.execSQL("ALTER TABLE archive_items ADD COLUMN reminderDays INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile
         private var INSTANCE: PaperclipDatabase? = null
 
@@ -47,7 +55,7 @@ abstract class PaperclipDatabase : RoomDatabase() {
                     PaperclipDatabase::class.java,
                     "paperclip_database"
                 )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
                 INSTANCE = instance

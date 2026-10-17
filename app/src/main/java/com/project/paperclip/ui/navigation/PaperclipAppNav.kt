@@ -11,6 +11,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
@@ -39,6 +40,7 @@ import com.project.paperclip.ui.viewmodel.AddEditViewModel
 import com.project.paperclip.ui.viewmodel.MainViewModel
 import com.project.paperclip.util.AudioPlayerManager
 import com.project.paperclip.util.P2PSyncManager
+import kotlinx.coroutines.flow.first
 
 object Destinations {
     const val LOCK = "lock"
@@ -60,6 +62,8 @@ object Destinations {
 
 @Composable
 fun PaperclipAppNav(
+    pendingOpenItemId: Long?,
+    onPendingOpenItemHandled: () -> Unit,
     repository: ArchiveRepository,
     mainViewModel: MainViewModel,
     addEditViewModel: AddEditViewModel,
@@ -94,6 +98,16 @@ fun PaperclipAppNav(
 
     val folders by mainViewModel.folders.collectAsState()
     val tags by mainViewModel.tags.collectAsState()
+
+    // A tapped reminder notification opens its item, once past the lock screen
+    val canOpenItem = !isLockEnabled || isUnlocked
+    LaunchedEffect(pendingOpenItemId, canOpenItem) {
+        val itemId = pendingOpenItemId ?: return@LaunchedEffect
+        if (!canOpenItem) return@LaunchedEffect
+        navController.currentBackStackEntryFlow.first { it.destination.route != Destinations.LOCK }
+        navController.navigate(Destinations.detailRoute(itemId)) { launchSingleTop = true }
+        onPendingOpenItemHandled()
+    }
 
     NavHost(
         navController = navController,

@@ -104,6 +104,16 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import com.project.paperclip.ui.pdf.openPdfExternally
 import com.project.paperclip.util.PdfPageDecoder
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.core.content.ContextCompat
+import com.project.paperclip.reminder.ReminderScheduler
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -133,6 +143,74 @@ fun ItemDetailScreen(
     }
 
     val currentItem = itemWithDetails?.item
+
+    var showReminderDialog by remember { mutableStateOf(false) }
+    var showExactAlarmDialog by remember { mutableStateOf(false) }
+    val reminderScheduler = remember { ReminderScheduler(context) }
+    // Without exact alarms the reminder still fires, only some minutes late: offer to allow them
+    fun checkExactAlarms() {
+        if (!reminderScheduler.canScheduleExact()) showExactAlarmDialog = true
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            Toast.makeText(context, "Notifiche disattivate: il promemoria non verrà mostrato", Toast.LENGTH_LONG).show()
+        }
+        checkExactAlarms()
+    }
+
+    if (showReminderDialog && currentItem != null) {
+        ReminderDialog(
+            initialMinutes = currentItem.reminderMinutes,
+            initialDays = currentItem.reminderDays,
+            onConfirm = { minutes, days ->
+                showReminderDialog = false
+                mainViewModel.setReminder(currentItem, minutes, days)
+                Toast.makeText(
+                    context,
+                    "Promemoria: ${ReminderScheduler.describe(minutes, days).replaceFirstChar { it.lowercase() }}",
+                    Toast.LENGTH_SHORT
+                ).show()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    checkExactAlarms()
+                }
+            },
+            onRemove = if (currentItem.reminderMinutes != null) {
+                {
+                    showReminderDialog = false
+                    mainViewModel.setReminder(currentItem, null, 0)
+                    Toast.makeText(context, "Promemoria rimosso", Toast.LENGTH_SHORT).show()
+                }
+            } else null,
+            onDismiss = { showReminderDialog = false }
+        )
+    }
+
+    if (showExactAlarmDialog && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        AlertDialog(
+            onDismissRequest = { showExactAlarmDialog = false },
+            title = { Text("Orario preciso") },
+            text = {
+                Text("Per ricevere il promemoria esattamente all'orario scelto, consenti a Paperclip \"Sveglie e promemoria\". Altrimenti potrebbe arrivare con qualche minuto di ritardo.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showExactAlarmDialog = false
+                    context.startActivity(
+                        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, "package:${context.packageName}".toUri())
+                    )
+                }) { Text("Apri impostazioni") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExactAlarmDialog = false }) { Text("Non ora") }
+            }
+        )
+    }
 
     if (showPdfViewer && !currentItem?.contentUrl.isNullOrEmpty()) {
         PdfViewerScreen(
@@ -167,6 +245,19 @@ fun ItemDetailScreen(
                 },
                 actions = {
                     if (currentItem != null && itemWithDetails != null) {
+                        // Reminder Action
+                        IconButton(onClick = { showReminderDialog = true }) {
+                            if (currentItem.reminderMinutes != null) {
+                                Icon(
+                                    Icons.Default.NotificationsActive,
+                                    contentDescription = "Promemoria impostato",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            } else {
+                                Icon(Icons.Default.NotificationsNone, contentDescription = "Imposta promemoria")
+                            }
+                        }
+
                         // Archive / Unarchive Action
                         IconButton(
                             onClick = {

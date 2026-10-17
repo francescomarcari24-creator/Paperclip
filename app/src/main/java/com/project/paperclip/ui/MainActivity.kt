@@ -1,5 +1,6 @@
 package com.project.paperclip.ui
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
@@ -13,6 +14,7 @@ import androidx.lifecycle.lifecycleScope
 import com.project.paperclip.data.local.PaperclipDatabase
 import com.project.paperclip.data.local.UiPreferences
 import com.project.paperclip.data.repository.ArchiveRepository
+import com.project.paperclip.reminder.ReminderScheduler
 import com.project.paperclip.security.SecurityManager
 import com.project.paperclip.security.SecurityPreferences
 import com.project.paperclip.ui.navigation.PaperclipAppNav
@@ -25,6 +27,7 @@ import com.project.paperclip.util.AudioRecorderManager
 import com.project.paperclip.util.BackupManager
 import com.project.paperclip.util.FileStorageManager
 import com.project.paperclip.util.P2PSyncManager
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -43,9 +46,13 @@ class MainActivity : FragmentActivity() {
     private lateinit var securityManager: SecurityManager
     private lateinit var backupManager: BackupManager
     private lateinit var p2pSyncManager: P2PSyncManager
+    private lateinit var reminderScheduler: ReminderScheduler
+
+    /** Item to open, from a tapped reminder notification; null once the detail screen is shown. */
+    private val pendingOpenItemId = MutableStateFlow<Long?>(null)
 
     private val mainViewModel: MainViewModel by viewModels {
-        MainViewModel.Factory(repository, fileStorageManager, uiPreferences)
+        MainViewModel.Factory(repository, fileStorageManager, uiPreferences, reminderScheduler)
     }
 
     private val addEditViewModel: AddEditViewModel by viewModels {
@@ -100,6 +107,10 @@ class MainActivity : FragmentActivity() {
         securityManager = SecurityManager(applicationContext)
         backupManager = BackupManager(applicationContext, database)
         p2pSyncManager = P2PSyncManager(applicationContext, database)
+        reminderScheduler = ReminderScheduler(applicationContext)
+
+        // Not on recreation (rotation…): the notification's item was already opened
+        if (savedInstanceState == null) handleOpenItemIntent(intent)
 
         // Observe lock state to apply FLAG_SECURE for privacy
         lifecycleScope.launch {
@@ -121,8 +132,11 @@ class MainActivity : FragmentActivity() {
         setContent {
             // Wait for the stored theme (a few ms) so the first frame doesn't flash the other one
             val themeMode = mainViewModel.themeMode.collectAsState().value ?: return@setContent
+            val openItemId = pendingOpenItemId.collectAsState().value
             PaperclipTheme(themeMode = themeMode) {
                 PaperclipAppNav(
+                    pendingOpenItemId = openItemId,
+                    onPendingOpenItemHandled = { pendingOpenItemId.value = null },
                     repository = repository,
                     mainViewModel = mainViewModel,
                     addEditViewModel = addEditViewModel,
@@ -147,8 +161,26 @@ class MainActivity : FragmentActivity() {
         importBackupLauncher.launch(arrayOf("*/*"))
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOpenItemIntent(intent)
+    }
+
+    private fun handleOpenItemIntent(intent: Intent?) {
+        // Reopened from recents: the old notification intent comes back, the item was already shown
+        if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val itemId = intent.getLongExtra(EXTRA_OPEN_ITEM_ID, 0L)
+        if (itemId != 0L) {
+            pendingOpenItemId.value = itemId
+            intent.removeExtra(EXTRA_OPEN_ITEM_ID)
+        }
+    }
+
     override fun onStart() {
         super.onStart()
+        // Reminders of items brought by a sync or a backup restore get their alarms here
+        lifecycleScope.launch { reminderScheduler.rescheduleAll(repository) }
         lifecycleScope.launch {
             val timeout = securityPreferences.lockTimeoutSecondsFlow.first()
             if (securityManager.shouldLockOnReturn(timeout)) {
@@ -165,5 +197,9 @@ class MainActivity : FragmentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         audioPlayerManager.stopAudio()
+    }
+
+    companion object {
+        const val EXTRA_OPEN_ITEM_ID = "com.project.paperclip.extra.OPEN_ITEM_ID"
     }
 }

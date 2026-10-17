@@ -6,12 +6,14 @@ import androidx.lifecycle.viewModelScope
 import com.project.paperclip.data.local.Converters
 import com.project.paperclip.data.local.ThemeMode
 import com.project.paperclip.data.local.UiPreferences
+import com.project.paperclip.data.model.ArchiveItem
 import com.project.paperclip.data.model.ArchiveItemWithDetails
 import com.project.paperclip.data.model.Folder
 import com.project.paperclip.data.model.PdfHighlight
 import com.project.paperclip.data.model.ItemType
 import com.project.paperclip.data.model.Tag
 import com.project.paperclip.data.repository.ArchiveRepository
+import com.project.paperclip.reminder.ReminderScheduler
 import com.project.paperclip.util.FileStorageManager
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,7 +30,8 @@ import kotlinx.coroutines.sync.withLock
 class MainViewModel(
     private val repository: ArchiveRepository,
     private val fileStorageManager: FileStorageManager,
-    private val uiPreferences: UiPreferences
+    private val uiPreferences: UiPreferences,
+    private val reminderScheduler: ReminderScheduler
 ) : ViewModel() {
 
     val selectedType = MutableStateFlow<ItemType?>(null)
@@ -92,6 +95,16 @@ class MainViewModel(
         viewModelScope.launch {
             if (item.itemType in MEDIA_TYPES) fileStorageManager.deleteFile(item.contentUrl)
             repository.deleteItem(item)
+            reminderScheduler.cancel(item.id)
+        }
+    }
+
+    /** Sets the item's reminder ([minutes] null: removes it) and schedules its alarm. */
+    fun setReminder(item: ArchiveItem, minutes: Int?, days: Int) {
+        val updated = item.copy(reminderMinutes = minutes, reminderDays = if (minutes == null) 0 else days)
+        viewModelScope.launch {
+            repository.updateItem(updated)
+            reminderScheduler.schedule(updated)
         }
     }
 
@@ -144,6 +157,7 @@ class MainViewModel(
         val toDelete = items.map { it.item }
         viewModelScope.launch {
             repository.deleteItems(toDelete)
+            toDelete.forEach { reminderScheduler.cancel(it.id) }
             toDelete.filter { it.itemType in MEDIA_TYPES }.forEach { fileStorageManager.deleteFile(it.contentUrl) }
         }
     }
@@ -189,11 +203,12 @@ class MainViewModel(
     class Factory(
         private val repository: ArchiveRepository,
         private val fileStorageManager: FileStorageManager,
-        private val uiPreferences: UiPreferences
+        private val uiPreferences: UiPreferences,
+        private val reminderScheduler: ReminderScheduler
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return MainViewModel(repository, fileStorageManager, uiPreferences) as T
+            return MainViewModel(repository, fileStorageManager, uiPreferences, reminderScheduler) as T
         }
     }
 

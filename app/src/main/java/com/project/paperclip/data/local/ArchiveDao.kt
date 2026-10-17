@@ -36,6 +36,10 @@ interface ArchiveDao {
     @Query("SELECT * FROM archive_items WHERE id = :id")
     fun getItemWithDetailsFlow(id: Long): Flow<ArchiveItemWithDetails?>
 
+    /** Items with a reminder set, to (re)schedule their alarms. */
+    @Query("SELECT * FROM archive_items WHERE reminderMinutes IS NOT NULL")
+    suspend fun getItemsWithReminder(): List<ArchiveItem>
+
     /** Every item, archived ones included: used by backup and P2P sync. */
     @Query("SELECT * FROM archive_items")
     suspend fun getAllItems(): List<ArchiveItem>
