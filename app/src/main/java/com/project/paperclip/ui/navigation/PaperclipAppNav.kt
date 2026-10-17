@@ -22,6 +22,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.project.paperclip.data.local.AccentColor
 import com.project.paperclip.data.local.ThemeMode
 import com.project.paperclip.data.model.ItemType
 import com.project.paperclip.data.repository.ArchiveRepository
@@ -255,9 +256,12 @@ fun PaperclipAppNav(
 
         composable(Destinations.SETTINGS) {
             val themeMode by mainViewModel.themeMode.collectAsState()
+            val accentColor by mainViewModel.accentColor.collectAsState()
             SettingsScreen(
                 themeMode = themeMode ?: ThemeMode.SYSTEM,
                 onThemeModeChange = mainViewModel::setThemeMode,
+                accentColor = accentColor ?: AccentColor.SYSTEM,
+                onAccentColorChange = mainViewModel::setAccentColor,
                 securityManager = securityManager,
                 securityPreferences = securityPreferences,
                 onBackClick = { navController.popBackStack() },

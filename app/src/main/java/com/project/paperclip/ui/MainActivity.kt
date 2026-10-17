@@ -132,8 +132,9 @@ class MainActivity : FragmentActivity() {
         setContent {
             // Wait for the stored theme (a few ms) so the first frame doesn't flash the other one
             val themeMode = mainViewModel.themeMode.collectAsState().value ?: return@setContent
+            val accentColor = mainViewModel.accentColor.collectAsState().value ?: return@setContent
             val openItemId = pendingOpenItemId.collectAsState().value
-            PaperclipTheme(themeMode = themeMode) {
+            PaperclipTheme(themeMode = themeMode, accentColor = accentColor) {
                 PaperclipAppNav(
                     pendingOpenItemId = openItemId,
                     onPendingOpenItemHandled = { pendingOpenItemId.value = null },

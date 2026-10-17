@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.project.paperclip.data.local.AccentColor
 import com.project.paperclip.data.local.ThemeMode
 import com.project.paperclip.security.SecurityManager
 import com.project.paperclip.security.SecurityPreferences
@@ -61,6 +62,8 @@ import com.project.paperclip.ui.components.readableWidth
 fun SettingsScreen(
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
+    accentColor: AccentColor,
+    onAccentColorChange: (AccentColor) -> Unit,
     securityManager: SecurityManager,
     securityPreferences: SecurityPreferences,
     onBackClick: () -> Unit,
@@ -120,6 +123,16 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     ThemeModeSelector(selected = themeMode, onSelect = onThemeModeChange)
+
+                    Spacer(modifier = Modifier.height(20.dp))
+                    Text("Colore dell'app", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Usa i colori di sistema o scegli un colore base",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    AccentColorSelector(selected = accentColor, onSelect = onAccentColorChange)
                 }
             }
 

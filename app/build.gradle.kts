@@ -132,6 +132,7 @@ dependencies {
     // Utilities
     implementation(libs.jsoup)
     implementation(libs.gson)
+    implementation(libs.material.color.utilities)
 
     // Writes highlight annotations into exported PDFs
     implementation(libs.pdfbox.android)

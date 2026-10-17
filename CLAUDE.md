@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Paperclip is a single-module (`:app`) Android app for archiving personal content: links, photos, videos, audio recordings, notes, and checklists.
 
-**Theme switches cross-fade** (`ui/theme/Theme.kt` animates every color for 450 ms). Activities declare `configChanges="uiMode"` so that a system light/dark switch reaches Compose instead of recreating the activity. Screens use `ui/components/AppTopBar` instead of Material's `TopAppBar`: the latter animates its container color on its own spring and drifts out of step with the fade. The status bar icons flip when the animated surface crosses mid-brightness.
+**Theme switches cross-fade** (`ui/theme/Theme.kt` animates every color for 450 ms). Activities declare `configChanges="uiMode"` so that a system light/dark switch reaches Compose instead of recreating the activity. Screens use `ui/components/AppTopBar` instead of Material's `TopAppBar`: the latter animates its container color on its own spring and drifts out of step with the fade. The status bar icons flip when the animated surface crosses mid-brightness. The app color (`AccentColor` in `UiPreferences`, chosen in Settings) is either `SYSTEM` (Material You on Android 12+, built-in defaults before) or a fixed seed color. For a seed, `Theme.kt` generates the whole scheme with material-color-utilities (`SchemeFidelity`). Use `MaterialTheme.colorScheme` roles, never hardcoded colors, so UI follows both.
 
 **User-facing strings are Italian and hardcoded** in Kotlin (toasts, labels, status messages) rather than in `strings.xml`. New UI text should match.
 

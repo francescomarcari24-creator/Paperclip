@@ -161,9 +161,10 @@ class ShareReceiverActivity : ComponentActivity() {
         isLoadingPreview: Boolean
     ) {
         setContent {
-            val themeMode = remember { UiPreferences(applicationContext).themeModeFlow }
-                .collectAsState(initial = null).value ?: return@setContent
-            PaperclipTheme(themeMode = themeMode) {
+            val uiPreferences = remember { UiPreferences(applicationContext) }
+            val themeMode = uiPreferences.themeModeFlow.collectAsState(initial = null).value ?: return@setContent
+            val accentColor = uiPreferences.accentColorFlow.collectAsState(initial = null).value ?: return@setContent
+            PaperclipTheme(themeMode = themeMode, accentColor = accentColor) {
                 ShareSaveSheet(
                     initialType = initialType,
                     initialUrl = initialUrl,

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.project.paperclip.data.local.Converters
+import com.project.paperclip.data.local.AccentColor
 import com.project.paperclip.data.local.ThemeMode
 import com.project.paperclip.data.local.UiPreferences
 import com.project.paperclip.data.model.ArchiveItem
@@ -49,6 +50,14 @@ class MainViewModel(
 
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { uiPreferences.setThemeMode(mode) }
+    }
+
+    /** Null until read from storage, like [themeMode]. */
+    val accentColor: StateFlow<AccentColor?> = uiPreferences.accentColorFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    fun setAccentColor(color: AccentColor) {
+        viewModelScope.launch { uiPreferences.setAccentColor(color) }
     }
 
     val folders: StateFlow<List<Folder>> = repository.getAllFoldersFlow()
