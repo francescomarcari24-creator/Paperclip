@@ -51,6 +51,9 @@ class MainActivity : FragmentActivity() {
     /** Item to open, from a tapped reminder notification; null once the detail screen is shown. */
     private val pendingOpenItemId = MutableStateFlow<Long?>(null)
 
+    /** New item requested by the home screen widget: an [ItemType] name or [WIDGET_ADD_ANY]. */
+    private val pendingAddType = MutableStateFlow<String?>(null)
+
     private val mainViewModel: MainViewModel by viewModels {
         MainViewModel.Factory(repository, fileStorageManager, uiPreferences, reminderScheduler)
     }
@@ -134,10 +137,13 @@ class MainActivity : FragmentActivity() {
             val themeMode = mainViewModel.themeMode.collectAsState().value ?: return@setContent
             val accentColor = mainViewModel.accentColor.collectAsState().value ?: return@setContent
             val openItemId = pendingOpenItemId.collectAsState().value
+            val addType = pendingAddType.collectAsState().value
             PaperclipTheme(themeMode = themeMode, accentColor = accentColor) {
                 PaperclipAppNav(
                     pendingOpenItemId = openItemId,
                     onPendingOpenItemHandled = { pendingOpenItemId.value = null },
+                    pendingAddType = addType,
+                    onPendingAddHandled = { pendingAddType.value = null },
                     repository = repository,
                     mainViewModel = mainViewModel,
                     addEditViewModel = addEditViewModel,
@@ -176,6 +182,10 @@ class MainActivity : FragmentActivity() {
             pendingOpenItemId.value = itemId
             intent.removeExtra(EXTRA_OPEN_ITEM_ID)
         }
+        intent.getStringExtra(EXTRA_WIDGET_ADD)?.let {
+            pendingAddType.value = it
+            intent.removeExtra(EXTRA_WIDGET_ADD)
+        }
     }
 
     override fun onStart() {
@@ -202,5 +212,9 @@ class MainActivity : FragmentActivity() {
 
     companion object {
         const val EXTRA_OPEN_ITEM_ID = "com.project.paperclip.extra.OPEN_ITEM_ID"
+        /** From the home screen widget: opens the editor for a new item of this type. */
+        const val EXTRA_WIDGET_ADD = "com.project.paperclip.extra.WIDGET_ADD"
+        /** [EXTRA_WIDGET_ADD] value that opens the type selection instead. */
+        const val WIDGET_ADD_ANY = "ANY"
     }
 }

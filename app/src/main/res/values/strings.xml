@@ -1,3 +1,6 @@
 <resources>
     <string name="app_name">Paperclip</string>
+    <!-- Widget picker descriptions: the system only takes string resources here -->
+    <string name="widget_quick_add_description">Nota, checklist, foto e audio con un tocco</string>
+    <string name="widget_pinned_description">Gli elementi fissati, sempre a portata di mano</string>
 </resources>

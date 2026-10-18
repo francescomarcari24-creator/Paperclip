@@ -87,13 +87,21 @@ private const val ROUTE_ITEM = "item/{id}"
 private const val ROUTE_REMINDER = "reminder/{id}"
 private const val ROUTE_RECORD = "record"
 private const val AUDIO_ITEM_DELAY_MS = 1_500L
+private const val NOTE_LABEL = "Testo della nota"
+private const val CHECKLIST_LABEL = "Prima voce della lista"
 
 /**
  * Three pages swiped sideways (feed, adding an item, settings); a feed item opens its detail
  * screen, closed with the usual Wear OS swipe to the right.
  */
 @Composable
-fun PaperclipWearApp(phoneClient: PhoneClient, settings: WearSettings) {
+fun PaperclipWearApp(
+    phoneClient: PhoneClient,
+    settings: WearSettings,
+    /** From the tile: "NOTE" and "CHECKLIST" open the text field, "AUDIO" the recorder. */
+    pendingAdd: String? = null,
+    onPendingAddHandled: () -> Unit = {}
+) {
     var feed by remember { mutableStateOf<FeedResult?>(null) }
     var lastSyncAt by remember { mutableStateOf<Long?>(null) }
     var isSyncing by remember { mutableStateOf(false) }
@@ -117,9 +125,23 @@ fun PaperclipWearApp(phoneClient: PhoneClient, settings: WearSettings) {
     PaperclipWearTheme(darkTheme = darkTheme, accent = accent) {
         AppScaffold {
             val navController = rememberSwipeDismissableNavController()
+            // A tile button: back to the pages first, whatever screen was left open
+            LaunchedEffect(pendingAdd) {
+                if (pendingAdd == null) return@LaunchedEffect
+                navController.popBackStack(ROUTE_HOME, inclusive = false)
+                if (pendingAdd == "AUDIO") {
+                    navController.navigate(ROUTE_RECORD)
+                    onPendingAddHandled()
+                }
+                // Notes and checklists are opened by the Aggiungi page, which owns the text field
+            }
             SwipeDismissableNavHost(navController = navController, startDestination = ROUTE_HOME) {
                 composable(ROUTE_HOME) {
                     val pagerState = rememberPagerState(pageCount = { PAGE_COUNT })
+                    val addFromTile = pendingAdd?.takeIf { it == "NOTE" || it == "CHECKLIST" }
+                    LaunchedEffect(addFromTile) {
+                        if (addFromTile != null) pagerState.scrollToPage(PAGE_ADD)
+                    }
                     HorizontalPagerScaffold(pagerState = pagerState) {
                         HorizontalPager(state = pagerState) { page ->
                             AnimatedPage(pageIndex = page, pagerState = pagerState) {
@@ -132,7 +154,9 @@ fun PaperclipWearApp(phoneClient: PhoneClient, settings: WearSettings) {
                                     PAGE_ADD -> AddPage(
                                         phoneClient,
                                         onAdded = ::refresh,
-                                        onRecord = { navController.navigate(ROUTE_RECORD) }
+                                        onRecord = { navController.navigate(ROUTE_RECORD) },
+                                        autoAdd = addFromTile,
+                                        onAutoAddHandled = onPendingAddHandled
                                     )
                                     PAGE_SETTINGS -> SettingsPage(
                                         feed = feed,
@@ -196,7 +220,7 @@ private fun FeedPage(feed: FeedResult?, onRetry: () -> Unit, onOpen: (Long) -> U
         when (feed) {
             null -> CenteredMessage { CircularProgressIndicator() }
             FeedResult.NoPhone -> MessageWithRetry("Nessun telefono con Paperclip collegato", onRetry)
-            FeedResult.Locked -> MessageWithRetry("Archivio protetto da PIN: consultalo sul telefono", onRetry)
+            FeedResult.Locked -> MessageWithRetry("Archivio protetto da PIN: indossa l'orologio sbloccato, vicino al telefono", onRetry)
             is FeedResult.Error -> MessageWithRetry("Impossibile leggere l'archivio", onRetry)
             is FeedResult.Items -> TransformingLazyColumn(
                 state = listState,
@@ -223,7 +247,14 @@ private fun FeedPage(feed: FeedResult?, onRetry: () -> Unit, onOpen: (Long) -> U
 }
 
 @Composable
-private fun AddPage(phoneClient: PhoneClient, onAdded: () -> Unit, onRecord: () -> Unit) {
+private fun AddPage(
+    phoneClient: PhoneClient,
+    onAdded: () -> Unit,
+    onRecord: () -> Unit,
+    /** "NOTE" or "CHECKLIST" from the tile: opens that text field right away. */
+    autoAdd: String? = null,
+    onAutoAddHandled: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var isSaving by remember { mutableStateOf(false) }
@@ -241,6 +272,14 @@ private fun AddPage(phoneClient: PhoneClient, onAdded: () -> Unit, onRecord: () 
     }
     val newNote = rememberTextInput { save("NOTE", it) }
     val newChecklist = rememberTextInput { save("CHECKLIST", it) }
+    LaunchedEffect(autoAdd) {
+        when (autoAdd) {
+            "NOTE" -> newNote(NOTE_LABEL)
+            "CHECKLIST" -> newChecklist(CHECKLIST_LABEL)
+            else -> return@LaunchedEffect
+        }
+        onAutoAddHandled()
+    }
 
     val listState = rememberTransformingLazyColumnState()
     ScreenScaffold(scrollState = listState) { contentPadding ->
@@ -251,7 +290,7 @@ private fun AddPage(phoneClient: PhoneClient, onAdded: () -> Unit, onRecord: () 
                 item { ListHeader { Text("Aggiungi") } }
                 item {
                     Button(
-                        onClick = { newNote("Testo della nota") },
+                        onClick = { newNote(NOTE_LABEL) },
                         icon = { Icon(Icons.Default.Create, contentDescription = null) },
                         label = { Text("Nota") },
                         modifier = Modifier.fillMaxWidth()
@@ -259,7 +298,7 @@ private fun AddPage(phoneClient: PhoneClient, onAdded: () -> Unit, onRecord: () 
                 }
                 item {
                     FilledTonalButton(
-                        onClick = { newChecklist("Prima voce della lista") },
+                        onClick = { newChecklist(CHECKLIST_LABEL) },
                         icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) },
                         label = { Text("Checklist") },
                         modifier = Modifier.fillMaxWidth()

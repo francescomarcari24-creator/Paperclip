@@ -95,7 +95,7 @@ fun PaperclipTheme(
  * one Android uses for the wallpaper). Fidelity variant: the palette stays close to the chosen
  * color, so similar choices (orange / light orange, blue / light blue) remain distinct.
  */
-private fun schemeFromSeed(seed: Long, dark: Boolean): ColorScheme {
+internal fun schemeFromSeed(seed: Long, dark: Boolean): ColorScheme {
     val scheme = SchemeFidelity(Hct.fromInt(seed.toInt()), dark, 0.0)
     val colors = MaterialDynamicColors()
     fun DynamicColor.color() = Color(getArgb(scheme))

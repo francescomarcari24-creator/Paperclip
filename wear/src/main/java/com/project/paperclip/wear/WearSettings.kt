@@ -1,6 +1,7 @@
 package com.project.paperclip.wear
 
 import android.content.Context
+import androidx.wear.tiles.TileService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -25,6 +26,8 @@ enum class WearAccent(val label: String, val seed: Long?) {
 
 class WearSettings(context: Context) {
 
+    private val appContext = context.applicationContext
+
     private val prefs = context.getSharedPreferences("wear_settings", Context.MODE_PRIVATE)
 
     /** Dark is the Wear OS default: it saves battery on OLED screens. */
@@ -45,6 +48,8 @@ class WearSettings(context: Context) {
     fun setAccent(accent: WearAccent) {
         _accent.value = accent
         prefs.edit().putString(KEY_ACCENT, accent.name).apply()
+        // The tile takes the app color too
+        TileService.getUpdater(appContext).requestUpdate(PaperclipTileService::class.java)
     }
 
     private companion object {

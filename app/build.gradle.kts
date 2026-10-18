@@ -124,6 +124,9 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.androidx.exifinterface)
     implementation(libs.coil.video)
+    // Home screen widgets (quick add, pinned items)
+    implementation(libs.glance.appwidget)
+    implementation(libs.glance.material3)
 
     // Security & DataStore
     implementation(libs.androidx.biometric)

@@ -41,6 +41,8 @@ class ArchiveRepository(
 
     suspend fun getItemsWithReminder(): List<ArchiveItem> = archiveDao.getItemsWithReminder()
 
+    suspend fun getPinnedItems(): List<ArchiveItem> = archiveDao.getPinnedItems()
+
     suspend fun saveItemWithTags(item: ArchiveItem, tagIds: List<Long>): Long {
         return database.withTransaction {
             val itemId = if (item.id == 0L) {

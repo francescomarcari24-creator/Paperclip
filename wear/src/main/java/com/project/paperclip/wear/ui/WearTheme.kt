@@ -30,7 +30,7 @@ fun PaperclipWearTheme(darkTheme: Boolean, accent: WearAccent, content: @Composa
     MaterialTheme(colorScheme = colorScheme, content = content)
 }
 
-private fun buildColorScheme(context: Context, dark: Boolean, accent: WearAccent): ColorScheme {
+internal fun buildColorScheme(context: Context, dark: Boolean, accent: WearAccent): ColorScheme {
     val systemScheme = if (accent == WearAccent.SYSTEM) dynamicColorScheme(context) else null
     // The system dark scheme is used as it is; light themes are generated from its primary color
     if (systemScheme != null && dark) return systemScheme

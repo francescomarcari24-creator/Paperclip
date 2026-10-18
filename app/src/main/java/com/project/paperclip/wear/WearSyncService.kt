@@ -3,6 +3,8 @@ package com.project.paperclip.wear
 import com.google.android.gms.tasks.Task
 import android.net.Uri
 import com.google.android.gms.tasks.TaskCompletionSource
+import com.google.android.gms.tasks.Tasks
+import java.util.concurrent.TimeUnit
 import com.google.android.gms.wearable.ChannelClient
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
@@ -43,11 +45,10 @@ class WearSyncService : WearableListenerService() {
         val result = TaskCompletionSource<ByteArray>()
         scope.launch {
             try {
-                // With the PIN lock on, the archive isn't shown or changed outside the unlocked app
-                val reply = if (SecurityPreferences(applicationContext).isLockEnabledFlow.first()) {
+                val body = if (request.isEmpty()) JSONObject() else JSONObject(String(request))
+                val reply = if (!isAllowed(nodeId, body.optBoolean(FIELD_TRUSTED))) {
                     JSONObject().put("locked", true).put("ok", false)
                 } else {
-                    val body = if (request.isEmpty()) JSONObject() else JSONObject(String(request))
                     when (path) {
                         PATH_FEED -> feed()
                         PATH_ITEM -> item(body.getLong("id"))
@@ -80,7 +81,8 @@ class WearSyncService : WearableListenerService() {
         scope.launch {
             val storage = FileStorageManager(applicationContext)
             val duration = storage.audioDurationMs(file.absolutePath)
-            val locked = SecurityPreferences(applicationContext).isLockEnabledFlow.first()
+            val trusted = channel.path.removePrefix(PATH_AUDIO_PREFIX).startsWith(AUDIO_TRUSTED_SEGMENT)
+            val locked = !isAllowed(channel.nodeId, trusted)
             if (closeReason != ChannelClient.ChannelCallback.CLOSE_REASON_NORMAL || duration == null || locked) {
                 // Interrupted transfer, unreadable file, or the archive is locked: nothing is saved
                 file.delete()
@@ -99,6 +101,24 @@ class WearSyncService : WearableListenerService() {
     }
 
     private fun ChannelClient.Channel.key() = "$nodeId$path"
+
+    /**
+     * With the PIN lock on, the archive is shared only with a watch that vouches for its wearer
+     * ([trusted]: unlocked, worn, with a screen lock; see `WearTrust` in `:wear`) and is
+     * connected nearby, not relayed through the cloud from wherever it is. The watch is our own
+     * app: the Data Layer only connects apps signed with the same key.
+     */
+    private suspend fun isAllowed(nodeId: String, trusted: Boolean): Boolean {
+        if (!SecurityPreferences(applicationContext).isLockEnabledFlow.first()) return true
+        if (!trusted) return false
+        // Blocking wait: always called from [scope], on the IO dispatcher
+        return try {
+            Tasks.await(Wearable.getNodeClient(applicationContext).connectedNodes, NODES_TIMEOUT_S, TimeUnit.SECONDS)
+                .any { it.id == nodeId && it.isNearby }
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     private suspend fun feed(): JSONObject {
         val items = JSONArray()
@@ -221,6 +241,11 @@ class WearSyncService : WearableListenerService() {
         const val PATH_UPDATE = "/paperclip/update"
         /** Channel path of a recording: the prefix plus a unique id from the watch. */
         const val PATH_AUDIO_PREFIX = "/paperclip/audio/"
+        /** Path segment before the file name of a recording sent by a trusted watch. */
+        const val AUDIO_TRUSTED_SEGMENT = "trusted/"
+        /** Request field: the watch is unlocked, worn and has a screen lock. */
+        const val FIELD_TRUSTED = "watchTrusted"
+        private const val NODES_TIMEOUT_S = 5L
         /** Recordings being received, by channel; the service may get a new instance per event. */
         val pendingAudio = java.util.concurrent.ConcurrentHashMap<String, java.io.File>()
         const val MAX_FEED_ITEMS = 30

@@ -44,6 +44,10 @@ interface ArchiveDao {
     @Query("SELECT * FROM archive_items")
     suspend fun getAllItems(): List<ArchiveItem>
 
+    /** Pinned items still in the feed, in feed order: for the home screen widget. */
+    @Query("SELECT * FROM archive_items WHERE isPinned = 1 AND isArchived = 0 ORDER BY createdAt DESC")
+    suspend fun getPinnedItems(): List<ArchiveItem>
+
     @Transaction
     @Query("SELECT * FROM archive_items WHERE isArchived = 1 ORDER BY updatedAt DESC")
     fun getArchivedItemsWithDetailsFlow(): Flow<List<ArchiveItemWithDetails>>

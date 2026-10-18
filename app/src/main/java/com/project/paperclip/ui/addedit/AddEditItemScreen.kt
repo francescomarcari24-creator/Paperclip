@@ -129,6 +129,8 @@ fun AddEditItemScreen(
     itemId: Long = 0,
     initialType: ItemType? = null,
     openTool: Boolean = false,
+    /** Opens the in-app camera (photo) or recorder (audio) right away: the home screen widget. */
+    openCapture: Boolean = false,
     onBackClick: () -> Unit,
     onSaved: () -> Unit,
     /** Leaves the form for the item list without saving, skipping the type selection. */
@@ -306,8 +308,16 @@ fun AddEditItemScreen(
     }
     val openAudioFilePicker = { audioPickerLauncher.launch(AUDIO_MIME_TYPES) }
 
-    LaunchedEffect(openTool) {
-        if (openTool && itemId == 0L && !autoToolHandled) {
+    LaunchedEffect(openTool, openCapture) {
+        if (itemId != 0L || autoToolHandled) return@LaunchedEffect
+        if (openCapture) {
+            autoToolHandled = true
+            when (initialType) {
+                ItemType.PHOTO -> openInAppCamera()
+                ItemType.AUDIO -> openAudioRecording()
+                else -> {}
+            }
+        } else if (openTool) {
             autoToolHandled = true
             when (initialType) {
                 ItemType.AUDIO -> openAudioFilePicker()

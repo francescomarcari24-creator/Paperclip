@@ -75,6 +75,11 @@ dependencies {
     implementation(libs.wear.input)
     // Watch face complication that opens the app
     implementation(libs.wear.watchface.complications.data.source)
+    // Tile with the quick add buttons
+    implementation(libs.wear.tiles)
+    implementation(libs.wear.protolayout)
+    implementation(libs.wear.protolayout.material3)
+    implementation(libs.androidx.concurrent.futures)
     // Full palettes from the chosen app color, as in :app
     implementation(libs.material.color.utilities)
     // Talks to the phone app, which owns the archive

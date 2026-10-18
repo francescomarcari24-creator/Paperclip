@@ -146,7 +146,9 @@ class PhoneClient(context: Context) {
         val channelClient = Wearable.getChannelClient(appContext)
         return try {
             val phone = findPhone() ?: return false
-            val channel = channelClient.openChannel(phone.id, "$PATH_AUDIO_PREFIX${file.name}").await()
+            // A channel carries no body: the trust flag travels in the path
+            val trusted = if (WearTrust.isTrusted(appContext)) AUDIO_TRUSTED_SEGMENT else ""
+            val channel = channelClient.openChannel(phone.id, "$PATH_AUDIO_PREFIX$trusted${file.name}").await()
             val delivered = CompletableDeferred<Boolean>()
             val callback = object : ChannelClient.ChannelCallback() {
                 override fun onOutputClosed(channel: ChannelClient.Channel, closeReason: Int, appSpecificErrorCode: Int) {
@@ -180,6 +182,8 @@ class PhoneClient(context: Context) {
     }
 
     private suspend fun send(phone: Node, path: String, body: JSONObject): JSONObject = try {
+        // Lets the phone answer while its archive is PIN-locked (see WearTrust)
+        body.put(FIELD_TRUSTED, WearTrust.isTrusted(appContext))
         JSONObject(String(messageClient.sendRequest(phone.id, path, body.toString().toByteArray()).await()))
     } catch (e: Exception) {
         // The phone may have disconnected or changed: look it up again next time
@@ -196,6 +200,10 @@ class PhoneClient(context: Context) {
         const val PATH_UPDATE = "/paperclip/update"
         /** Channel path of a recording: the prefix plus the file name, unique per recording. */
         const val PATH_AUDIO_PREFIX = "/paperclip/audio/"
+        /** Path segment before the file name of a recording sent by a trusted watch. */
+        const val AUDIO_TRUSTED_SEGMENT = "trusted/"
+        /** Request field: the watch is unlocked, worn and has a screen lock (WearTrust). */
+        const val FIELD_TRUSTED = "watchTrusted"
         private const val AUDIO_TIMEOUT_MS = 60_000L
         private const val TAG = "PhoneClient"
     }

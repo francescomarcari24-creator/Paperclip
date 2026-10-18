@@ -49,15 +49,16 @@ object Destinations {
     const val TYPE_SELECTION = "type_selection"
     const val ARCHIVED_ITEMS = "archived_items"
     const val DETAIL = "detail/{itemId}"
-    const val ADD_EDIT = "add_edit?itemId={itemId}&initialType={initialType}&tool={tool}"
+    const val ADD_EDIT = "add_edit?itemId={itemId}&initialType={initialType}&tool={tool}&capture={capture}"
     const val FOLDERS_TAGS = "folders_tags"
     const val SETTINGS = "settings"
     const val P2P_SYNC = "p2p_sync"
 
     fun detailRoute(itemId: Long) = "detail/$itemId"
-    fun addEditRoute(itemId: Long = 0, initialType: String? = null, tool: Boolean = false): String {
+    /** [capture]: a new photo or audio item opens straight on the in-app camera or recorder. */
+    fun addEditRoute(itemId: Long = 0, initialType: String? = null, tool: Boolean = false, capture: Boolean = false): String {
         val base = if (!initialType.isNullOrEmpty()) "add_edit?itemId=$itemId&initialType=$initialType" else "add_edit?itemId=$itemId"
-        return if (tool) "$base&tool=true" else base
+        return base + (if (tool) "&tool=true" else "") + (if (capture) "&capture=true" else "")
     }
 }
 
@@ -65,6 +66,8 @@ object Destinations {
 fun PaperclipAppNav(
     pendingOpenItemId: Long?,
     onPendingOpenItemHandled: () -> Unit,
+    pendingAddType: String?,
+    onPendingAddHandled: () -> Unit,
     repository: ArchiveRepository,
     mainViewModel: MainViewModel,
     addEditViewModel: AddEditViewModel,
@@ -108,6 +111,29 @@ fun PaperclipAppNav(
         navController.currentBackStackEntryFlow.first { it.destination.route != Destinations.LOCK }
         navController.navigate(Destinations.detailRoute(itemId)) { launchSingleTop = true }
         onPendingOpenItemHandled()
+    }
+
+    // A home screen widget button opens the editor for a new item, once past the lock screen
+    LaunchedEffect(pendingAddType, canOpenItem) {
+        val addType = pendingAddType ?: return@LaunchedEffect
+        if (!canOpenItem) return@LaunchedEffect
+        navController.currentBackStackEntryFlow.first { it.destination.route != Destinations.LOCK }
+        // An editor left open shares the form ViewModel and resets it when it leaves the screen:
+        // close it and wait for it to be gone before preparing the new form
+        if (navController.currentDestination?.route == Destinations.ADD_EDIT) {
+            navController.popBackStack(Destinations.FEED, inclusive = false)
+            navController.visibleEntries.first { entries -> entries.none { it.destination.route == Destinations.ADD_EDIT } }
+        }
+        val type = ItemType.entries.firstOrNull { it.name == addType }
+        if (type == null) {
+            navController.navigate(Destinations.TYPE_SELECTION) { launchSingleTop = true }
+        } else {
+            addEditViewModel.loadItem(0)
+            addEditViewModel.itemType.value = type
+            val capture = type == ItemType.PHOTO || type == ItemType.AUDIO
+            navController.navigate(Destinations.addEditRoute(0, type.name, capture = capture))
+        }
+        onPendingAddHandled()
     }
 
     NavHost(
@@ -226,12 +252,17 @@ fun PaperclipAppNav(
                 navArgument("tool") {
                     type = NavType.BoolType
                     defaultValue = false
+                },
+                navArgument("capture") {
+                    type = NavType.BoolType
+                    defaultValue = false
                 }
             )
         ) { backStackEntry ->
             val itemId = backStackEntry.arguments?.getLong("itemId") ?: 0L
             val initialTypeName = backStackEntry.arguments?.getString("initialType")
             val openTool = backStackEntry.arguments?.getBoolean("tool") ?: false
+            val openCapture = backStackEntry.arguments?.getBoolean("capture") ?: false
             val initialType = try {
                 if (!initialTypeName.isNullOrEmpty()) ItemType.valueOf(initialTypeName) else null
             } catch (_: Exception) {
@@ -245,6 +276,7 @@ fun PaperclipAppNav(
                 itemId = itemId,
                 initialType = initialType,
                 openTool = openTool,
+                openCapture = openCapture,
                 onBackClick = { navController.popBackStack() },
                 onSaved = {
                     navController.navigate(Destinations.FEED) {
