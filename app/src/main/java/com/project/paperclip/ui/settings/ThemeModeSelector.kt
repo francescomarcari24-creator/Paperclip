@@ -96,8 +96,12 @@ fun ThemeModeSelector(
                         .weight(1f)
                         .fillMaxHeight()
                         .clip(CircleShape)
+                        // No ripple: the sliding pill is the feedback, and the grey halo
+                        // spread over it as it moved
                         .selectable(
                             selected = isSelected,
+                            interactionSource = null,
+                            indication = null,
                             role = Role.RadioButton,
                             onClick = { onSelect(option.mode) }
                         ),
