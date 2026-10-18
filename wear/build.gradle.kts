@@ -73,6 +73,8 @@ dependencies {
 
     // Text and voice input for new notes
     implementation(libs.wear.input)
+    // Watch face complication that opens the app
+    implementation(libs.wear.watchface.complications.data.source)
     // Full palettes from the chosen app color, as in :app
     implementation(libs.material.color.utilities)
     // Talks to the phone app, which owns the archive

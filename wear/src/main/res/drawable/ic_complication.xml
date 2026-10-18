@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher's paperclip, enlarged to fill the frame: complications show icons small.
+     White, so the watch face can tint it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="40"
+        android:scaleX="1.45"
+        android:scaleY="1.45">
+        <path
+            android:pathData="M49,33 L49,71 A5,5 0 0 0 59,71 L59,32 A8,8 0 0 0 43,32 L43,73 A11,11 0 0 0 65,73 L65,27"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="5"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:fillColor="#00000000" />
+    </group>
+</vector>
