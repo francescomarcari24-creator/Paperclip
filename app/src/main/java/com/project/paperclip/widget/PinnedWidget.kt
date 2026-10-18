@@ -1,6 +1,7 @@
 package com.project.paperclip.widget
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.runtime.Composable
@@ -14,7 +15,11 @@ import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.glance.action.Action
+import androidx.glance.action.ActionParameters
 import androidx.glance.action.clickable
+import androidx.glance.appwidget.action.ActionCallback
+import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.action.actionStartActivity
@@ -50,6 +55,8 @@ import com.project.paperclip.data.model.ArchiveItem
 import com.project.paperclip.data.model.ItemType
 import com.project.paperclip.data.repository.ArchiveRepository
 import com.project.paperclip.security.SecurityPreferences
+import com.project.paperclip.security.WidgetUnlock
+import com.project.paperclip.ui.lock.WidgetUnlockActivity
 import com.project.paperclip.ui.MainActivity
 import com.project.paperclip.util.FileStorageManager
 import com.project.paperclip.util.PdfPageDecoder
@@ -59,21 +66,34 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Home screen list of the pinned items; shows nothing of the archive while the PIN lock is on. */
+/**
+ * Home screen list: the pinned items, then the newest of the others. Shows nothing of the
+ * archive while the PIN lock is on.
+ */
 class PinnedWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val colors = PaperclipWidgets.colors(context)
-        val locked = SecurityPreferences(context).isLockEnabledFlow.first()
-        val rows = if (locked) emptyList() else loadRows(context)
+        val lockEnabled = SecurityPreferences(context).isLockEnabledFlow.first()
+        val locked = lockEnabled && !WidgetUnlock.isUnlocked(context)
+        val sections = if (locked) WidgetSections(emptyList(), emptyList()) else loadSections(context)
         provideContent {
-            PaperclipGlanceTheme(colors) { PinnedContent(context, locked, rows) }
+            PaperclipGlanceTheme(colors) {
+                PinnedContent(context, locked, canRelock = lockEnabled && !locked, sections = sections)
+            }
         }
     }
 }
 
 class PinnedWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = PinnedWidget()
+}
+
+/** The lock button of a widget unlocked from the home screen. */
+class RelockWidgetAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        WidgetUnlock.lock(context)
+    }
 }
 
 private class PinnedRow(
@@ -86,12 +106,26 @@ private class PinnedRow(
     val whiteBackdrop: Boolean
 )
 
-// Bitmaps travel to the launcher inside the widget's views, whose total size is capped
+private class WidgetSections(val pinned: List<PinnedRow>, val recent: List<PinnedRow>)
+
+// Bitmaps travel to the launcher inside the widget's views, whose total size is capped. Pinned
+// items take at most MAX_PINNED, so the recent ones always get MAX_ROWS - MAX_PINNED or more
 private const val MAX_ROWS = 25
+private const val MAX_PINNED = 15
 private const val THUMBNAIL_PX = 128
 
-private suspend fun loadRows(context: Context): List<PinnedRow> {
-    val items = ArchiveRepository(PaperclipDatabase.getDatabase(context)).getPinnedItems().take(MAX_ROWS)
+private suspend fun loadSections(context: Context): WidgetSections {
+    val repository = ArchiveRepository(PaperclipDatabase.getDatabase(context))
+    val pinned = repository.getPinnedItems().take(MAX_PINNED)
+    val recent = repository.getRecentUnpinnedItems(MAX_ROWS - pinned.size)
+    return coroutineScope {
+        val pinnedRows = async { loadRows(context, pinned) }
+        val recentRows = async { loadRows(context, recent) }
+        WidgetSections(pinnedRows.await(), recentRows.await())
+    }
+}
+
+private suspend fun loadRows(context: Context, items: List<ArchiveItem>): List<PinnedRow> {
     val converters = Converters()
     return coroutineScope {
         items.map { item ->
@@ -144,7 +178,7 @@ private fun typeIcon(type: ItemType): Int = when (type) {
 }
 
 @Composable
-private fun PinnedContent(context: Context, locked: Boolean, rows: List<PinnedRow>) {
+private fun PinnedContent(context: Context, locked: Boolean, canRelock: Boolean, sections: WidgetSections) {
     val colors = GlanceTheme.colors
     Column(modifier = GlanceModifier.fillMaxSize().widgetContainer().padding(12.dp)) {
         Row(
@@ -157,17 +191,35 @@ private fun PinnedContent(context: Context, locked: Boolean, rows: List<PinnedRo
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Image(
-                    provider = ImageProvider(R.drawable.ic_widget_pin),
+                    provider = ImageProvider(R.drawable.ic_notification),
                     contentDescription = null,
                     colorFilter = ColorFilter.tint(colors.primary),
                     modifier = GlanceModifier.size(18.dp)
                 )
                 Spacer(GlanceModifier.width(6.dp))
                 Text(
-                    text = "Fissati",
+                    text = "Paperclip",
                     style = TextStyle(color = colors.onSurface, fontSize = 16.sp, fontWeight = FontWeight.Bold),
                     maxLines = 1
                 )
+            }
+            if (canRelock) {
+                // Unlocked from the home screen: lock again right away instead of waiting
+                Box(
+                    modifier = GlanceModifier
+                        .size(32.dp)
+                        .cornerRadius(16.dp)
+                        .clickable(actionRunCallback<RelockWidgetAction>()),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        provider = ImageProvider(R.drawable.ic_widget_lock),
+                        contentDescription = "Blocca il widget",
+                        colorFilter = ColorFilter.tint(colors.onSurfaceVariant),
+                        modifier = GlanceModifier.size(18.dp)
+                    )
+                }
+                Spacer(GlanceModifier.width(4.dp))
             }
             Box(
                 modifier = GlanceModifier
@@ -188,19 +240,30 @@ private fun PinnedContent(context: Context, locked: Boolean, rows: List<PinnedRo
 
         when {
             locked -> CenteredMessage(
-                context,
                 icon = R.drawable.ic_widget_lock,
                 title = "Paperclip è bloccato",
-                body = "Tocca per sbloccare"
+                body = "Tocca per sbloccare con PIN o impronta",
+                // Unlocks over the home screen, without opening the app
+                onClick = actionStartActivity(
+                    Intent(context, WidgetUnlockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
             )
-            rows.isEmpty() -> CenteredMessage(
-                context,
-                icon = R.drawable.ic_widget_pin,
-                title = "Nessun elemento fissato",
-                body = "Tocca la puntina su un elemento per vederlo qui"
+            sections.pinned.isEmpty() && sections.recent.isEmpty() -> CenteredMessage(
+                icon = R.drawable.ic_notification,
+                title = "Archivio vuoto",
+                body = "Tocca + per aggiungere il primo elemento",
+                onClick = actionStartActivity(PaperclipWidgets.openAppIntent(context))
             )
             else -> LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
-                items(rows, itemId = { it.id }) { row -> PinnedRowView(context, row) }
+                // An empty section is left out, header included
+                if (sections.pinned.isNotEmpty()) {
+                    item(itemId = HEADER_PINNED_ID) { SectionHeader(R.drawable.ic_widget_pin, "Fissati") }
+                    items(sections.pinned, itemId = { it.id }) { row -> PinnedRowView(context, row) }
+                }
+                if (sections.recent.isNotEmpty()) {
+                    item(itemId = HEADER_RECENT_ID) { SectionHeader(null, "Recenti") }
+                    items(sections.recent, itemId = { it.id }) { row -> PinnedRowView(context, row) }
+                }
             }
         }
     }
@@ -257,14 +320,41 @@ private fun PinnedRowView(context: Context, row: PinnedRow) {
     }
 }
 
-/** Locked or empty widget: a message in the middle, and a tap opens the app. */
+// Item ids are positive: negative ids can't collide with them
+private const val HEADER_PINNED_ID = -1L
+private const val HEADER_RECENT_ID = -2L
+
 @Composable
-private fun CenteredMessage(context: Context, icon: Int, title: String, body: String) {
+private fun SectionHeader(icon: Int?, title: String) {
+    val colors = GlanceTheme.colors
+    Row(
+        modifier = GlanceModifier.fillMaxWidth().padding(start = 4.dp, top = 2.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            Image(
+                provider = ImageProvider(icon),
+                contentDescription = null,
+                colorFilter = ColorFilter.tint(colors.primary),
+                modifier = GlanceModifier.size(14.dp)
+            )
+            Spacer(GlanceModifier.width(4.dp))
+        }
+        Text(
+            text = title,
+            style = TextStyle(color = colors.primary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        )
+    }
+}
+
+/** Locked or empty widget: a message in the middle, the whole area tappable. */
+@Composable
+private fun CenteredMessage(icon: Int, title: String, body: String, onClick: Action) {
     val colors = GlanceTheme.colors
     Column(
         modifier = GlanceModifier
             .fillMaxSize()
-            .clickable(actionStartActivity(PaperclipWidgets.openAppIntent(context))),
+            .clickable(onClick),
         verticalAlignment = Alignment.CenterVertically,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

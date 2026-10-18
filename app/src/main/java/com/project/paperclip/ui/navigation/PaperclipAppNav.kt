@@ -103,6 +103,16 @@ fun PaperclipAppNav(
     val folders by mainViewModel.folders.collectAsState()
     val tags by mainViewModel.tags.collectAsState()
 
+    // Unlocked from outside the lock screen (the home screen widget, see MainActivity.onStart)
+    // while it is showing: leave it, as its own unlock does
+    LaunchedEffect(isUnlocked) {
+        if (isUnlocked && navController.currentDestination?.route == Destinations.LOCK) {
+            navController.navigate(Destinations.FEED) {
+                popUpTo(Destinations.LOCK) { inclusive = true }
+            }
+        }
+    }
+
     // A tapped reminder notification opens its item, once past the lock screen
     val canOpenItem = !isLockEnabled || isUnlocked
     LaunchedEffect(pendingOpenItemId, canOpenItem) {

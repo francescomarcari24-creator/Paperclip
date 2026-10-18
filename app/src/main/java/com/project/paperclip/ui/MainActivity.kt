@@ -17,6 +17,7 @@ import com.project.paperclip.data.repository.ArchiveRepository
 import com.project.paperclip.reminder.ReminderScheduler
 import com.project.paperclip.security.SecurityManager
 import com.project.paperclip.security.SecurityPreferences
+import com.project.paperclip.security.WidgetUnlock
 import com.project.paperclip.ui.navigation.PaperclipAppNav
 import com.project.paperclip.ui.theme.PaperclipTheme
 import com.project.paperclip.ui.viewmodel.AddEditViewModel
@@ -190,12 +191,15 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
+        // Unlocked from the home screen widget: the app opens without asking again (WidgetUnlock).
+        // Set before the first frame, so a cold start goes straight past the lock screen
+        if (WidgetUnlock.isUnlocked(this)) securityManager.markUnlocked(true)
         // Reminders of items brought by a sync or a backup restore get their alarms here
         lifecycleScope.launch { reminderScheduler.rescheduleAll(repository) }
         lifecycleScope.launch {
             val timeout = securityPreferences.lockTimeoutSecondsFlow.first()
             if (securityManager.shouldLockOnReturn(timeout)) {
-                securityManager.markUnlocked(false)
+                securityManager.markUnlocked(WidgetUnlock.isUnlocked(this@MainActivity))
             }
         }
     }

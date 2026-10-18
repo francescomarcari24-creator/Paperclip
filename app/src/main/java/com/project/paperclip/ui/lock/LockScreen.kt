@@ -49,9 +49,6 @@ fun LockScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
-    var pinInput by remember { mutableStateOf("") }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    val expectedPinHash by securityPreferences.pinHashFlow.collectAsState(initial = null)
     var isBiometricEnabled by remember { mutableStateOf(true) }
 
     BackHandler {
@@ -108,96 +105,116 @@ fun LockScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // PIN Dots Display
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                repeat(4) { index ->
-                    val isFilled = index < pinInput.length
-                    Box(
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isFilled) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.outlineVariant
-                            )
-                    )
-                }
-            }
+            PinEntry(securityManager, securityPreferences, onUnlocked)
+        }
+    }
+}
 
-            if (!errorMessage.isNullOrEmpty()) {
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = errorMessage!!,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    textAlign = TextAlign.Center
+/**
+ * PIN dots, error and keypad, with the fingerprint key: the lock screen's entry, also shown over
+ * the home screen to unlock the widget (`WidgetUnlockActivity`).
+ */
+@Composable
+fun PinEntry(
+    securityManager: SecurityManager,
+    securityPreferences: SecurityPreferences,
+    onUnlocked: () -> Unit
+) {
+    val context = LocalContext.current
+    var pinInput by remember { mutableStateOf("") }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val expectedPinHash by securityPreferences.pinHashFlow.collectAsState(initial = null)
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        // PIN Dots Display
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            repeat(4) { index ->
+                val isFilled = index < pinInput.length
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isFilled) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outlineVariant
+                        )
                 )
             }
+        }
 
-            Spacer(modifier = Modifier.height(32.dp))
-
-            // Keypad Grid (1 to 9, Biometric, 0, Backspace)
-            val keypad = listOf(
-                listOf("1", "2", "3"),
-                listOf("4", "5", "6"),
-                listOf("7", "8", "9"),
-                listOf("BIO", "0", "DEL")
+        if (!errorMessage.isNullOrEmpty()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = errorMessage!!,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center
             )
+        }
 
-            keypad.forEach { row ->
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(24.dp),
-                    modifier = Modifier.padding(vertical = 8.dp)
-                ) {
-                    row.forEach { key ->
-                        Box(
-                            modifier = Modifier
-                                .size(72.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (key == "BIO" || key == "DEL") MaterialTheme.colorScheme.surfaceVariant
-                                    else MaterialTheme.colorScheme.surface
-                                )
-                                .clickable {
-                                    errorMessage = null
-                                    when (key) {
-                                        "DEL" -> {
-                                            if (pinInput.isNotEmpty()) pinInput = pinInput.dropLast(1)
+        Spacer(modifier = Modifier.height(32.dp))
+
+        // Keypad Grid (1 to 9, Biometric, 0, Backspace)
+        val keypad = listOf(
+            listOf("1", "2", "3"),
+            listOf("4", "5", "6"),
+            listOf("7", "8", "9"),
+            listOf("BIO", "0", "DEL")
+        )
+
+        keypad.forEach { row ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                modifier = Modifier.padding(vertical = 8.dp)
+            ) {
+                row.forEach { key ->
+                    Box(
+                        modifier = Modifier
+                            .size(72.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (key == "BIO" || key == "DEL") MaterialTheme.colorScheme.surfaceVariant
+                                else MaterialTheme.colorScheme.surface
+                            )
+                            .clickable {
+                                errorMessage = null
+                                when (key) {
+                                    "DEL" -> {
+                                        if (pinInput.isNotEmpty()) pinInput = pinInput.dropLast(1)
+                                    }
+                                    "BIO" -> {
+                                        if (securityManager.canUseBiometrics() && context is FragmentActivity) {
+                                            securityManager.showBiometricPrompt(
+                                                activity = context,
+                                                onSuccess = { onUnlocked() },
+                                                onError = { msg -> errorMessage = msg }
+                                            )
                                         }
-                                        "BIO" -> {
-                                            if (securityManager.canUseBiometrics() && context is FragmentActivity) {
-                                                securityManager.showBiometricPrompt(
-                                                    activity = context,
-                                                    onSuccess = { onUnlocked() },
-                                                    onError = { msg -> errorMessage = msg }
-                                                )
-                                            }
-                                        }
-                                        else -> {
-                                            if (pinInput.length < 4) {
-                                                pinInput += key
-                                                if (pinInput.length == 4) {
-                                                    val hash = securityPreferences.hashPin(pinInput)
-                                                    // A null hash (not loaded yet) never matches, so it can't unlock
-                                                    if (hash == expectedPinHash) {
-                                                        securityManager.markUnlocked(true)
-                                                        onUnlocked()
-                                                    } else {
-                                                        errorMessage = "PIN Errato"
-                                                        pinInput = ""
-                                                    }
+                                    }
+                                    else -> {
+                                        if (pinInput.length < 4) {
+                                            pinInput += key
+                                            if (pinInput.length == 4) {
+                                                val hash = securityPreferences.hashPin(pinInput)
+                                                // A null hash (not loaded yet) never matches, so it can't unlock
+                                                if (hash == expectedPinHash) {
+                                                    securityManager.markUnlocked(true)
+                                                    onUnlocked()
+                                                } else {
+                                                    errorMessage = "PIN Errato"
+                                                    pinInput = ""
                                                 }
                                             }
                                         }
                                     }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            when (key) {
-                                "BIO" -> Icon(Icons.Default.Fingerprint, contentDescription = "Biometria", tint = MaterialTheme.colorScheme.primary)
-                                "DEL" -> Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "Cancella")
-                                else -> Text(key, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
-                            }
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when (key) {
+                            "BIO" -> Icon(Icons.Default.Fingerprint, contentDescription = "Biometria", tint = MaterialTheme.colorScheme.primary)
+                            "DEL" -> Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "Cancella")
+                            else -> Text(key, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
                         }
                     }
                 }

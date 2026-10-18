@@ -43,6 +43,8 @@ class ArchiveRepository(
 
     suspend fun getPinnedItems(): List<ArchiveItem> = archiveDao.getPinnedItems()
 
+    suspend fun getRecentUnpinnedItems(limit: Int): List<ArchiveItem> = archiveDao.getRecentUnpinnedItems(limit)
+
     suspend fun saveItemWithTags(item: ArchiveItem, tagIds: List<Long>): Long {
         return database.withTransaction {
             val itemId = if (item.id == 0L) {

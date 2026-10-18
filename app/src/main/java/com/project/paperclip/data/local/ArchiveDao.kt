@@ -48,6 +48,10 @@ interface ArchiveDao {
     @Query("SELECT * FROM archive_items WHERE isPinned = 1 AND isArchived = 0 ORDER BY createdAt DESC")
     suspend fun getPinnedItems(): List<ArchiveItem>
 
+    /** Newest feed items that aren't pinned: the widget's second section. */
+    @Query("SELECT * FROM archive_items WHERE isPinned = 0 AND isArchived = 0 ORDER BY createdAt DESC LIMIT :limit")
+    suspend fun getRecentUnpinnedItems(limit: Int): List<ArchiveItem>
+
     @Transaction
     @Query("SELECT * FROM archive_items WHERE isArchived = 1 ORDER BY updatedAt DESC")
     fun getArchivedItemsWithDetailsFlow(): Flow<List<ArchiveItemWithDetails>>
