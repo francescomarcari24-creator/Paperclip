@@ -397,13 +397,6 @@ fun FeedCard(
                                     )
                                 }
                                 DropdownMenuItem(
-                                    text = { Text(if (item.isPinned) "Rimuovi Pin" else "Fissa in alto") },
-                                    onClick = {
-                                        menuExpanded = false
-                                        onTogglePin()
-                                    }
-                                )
-                                DropdownMenuItem(
                                     text = { Text(if (item.isArchived) "Ripristina nel Feed" else "Archivia") },
                                     onClick = {
                                         menuExpanded = false
