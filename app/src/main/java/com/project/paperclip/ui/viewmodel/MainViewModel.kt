@@ -39,6 +39,8 @@ class MainViewModel(
     val selectedFolderId = MutableStateFlow<Long?>(null)
     val searchQuery = MutableStateFlow("")
     val selectedTagIds = MutableStateFlow<Set<Long>>(emptySet())
+    /** Shows only pinned items; combines with the other filters. */
+    val pinnedOnly = MutableStateFlow(false)
 
     // Eager so the stored value is ready before the feed is first drawn
     val showFilters: StateFlow<Boolean> = uiPreferences.showFeedFiltersFlow
@@ -76,6 +78,7 @@ class MainViewModel(
             FeedFilter(type, folderId, query, tagIds.filterTo(mutableSetOf()) { it in existingTagIds })
         }
             .flatMapLatest { f -> repository.getFilteredItemsFlow(f.type, f.folderId, f.query, f.tagIds) }
+            .combine(pinnedOnly) { list, onlyPinned -> if (onlyPinned) list.filter { it.item.isPinned } else list }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun toggleTagFilter(tagId: Long) {

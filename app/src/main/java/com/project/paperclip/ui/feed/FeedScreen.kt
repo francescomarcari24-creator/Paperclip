@@ -50,6 +50,7 @@ import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Brush
@@ -57,6 +58,7 @@ import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -136,6 +138,7 @@ fun FeedScreen(
             viewModel.selectedType.value,
             viewModel.selectedFolderId.value,
             viewModel.selectedTagIds.value,
+            viewModel.pinnedOnly.value,
             viewModel.searchQuery.value
         )
         var lastFilter = currentFilter()
@@ -157,6 +160,7 @@ fun FeedScreen(
     val selectedFolderId by viewModel.selectedFolderId.collectAsState()
     val tags by viewModel.tags.collectAsState()
     val selectedTagIds by viewModel.selectedTagIds.collectAsState()
+    val pinnedOnly by viewModel.pinnedOnly.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
 
     val showFilters by viewModel.showFilters.collectAsState()
@@ -284,6 +288,12 @@ fun FeedScreen(
                             .padding(horizontal = 16.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        FilterPill(
+                            selected = pinnedOnly,
+                            onClick = { viewModel.pinnedOnly.value = !pinnedOnly },
+                            label = "Fissati",
+                            leadingIcon = if (pinnedOnly) Icons.Filled.PushPin else Icons.Outlined.PushPin
+                        )
                         FilterPill(
                             selected = selectedType == null,
                             onClick = { viewModel.selectedType.value = null },
