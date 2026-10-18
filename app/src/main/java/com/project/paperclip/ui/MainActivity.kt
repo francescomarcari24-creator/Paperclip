@@ -191,6 +191,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
+        // Locked from the widget's lock button while the app was in the background
+        if (WidgetUnlock.consumeAppLockRequest(this)) securityManager.markUnlocked(false)
         // Unlocked from the home screen widget: the app opens without asking again (WidgetUnlock).
         // Set before the first frame, so a cold start goes straight past the lock screen
         if (WidgetUnlock.isUnlocked(this)) securityManager.markUnlocked(true)

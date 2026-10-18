@@ -5,6 +5,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -28,6 +30,7 @@ import androidx.glance.appwidget.lazy.LazyColumn
 import androidx.glance.appwidget.lazy.items
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
+import androidx.glance.color.ColorProviders
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Column
 import androidx.glance.layout.ContentScale
@@ -51,6 +54,7 @@ import coil.request.SuccessResult
 import com.project.paperclip.R
 import com.project.paperclip.data.local.Converters
 import com.project.paperclip.data.local.PaperclipDatabase
+import com.project.paperclip.data.local.UiPreferences
 import com.project.paperclip.data.model.ArchiveItem
 import com.project.paperclip.data.model.ItemType
 import com.project.paperclip.data.repository.ArchiveRepository
@@ -60,10 +64,16 @@ import com.project.paperclip.ui.lock.WidgetUnlockActivity
 import com.project.paperclip.ui.MainActivity
 import com.project.paperclip.util.FileStorageManager
 import com.project.paperclip.util.PdfPageDecoder
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -72,27 +82,57 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 class PinnedWidget : GlanceAppWidget() {
 
+    // A running Glance session doesn't run this again on update(): it only recomposes. So the
+    // content follows a flow of the state, reloaded on every change, instead of values read once
+    // (the widget stayed "bloccato" after unlocking while the session from the tap was alive)
+    @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val colors = PaperclipWidgets.colors(context)
-        val lockEnabled = SecurityPreferences(context).isLockEnabledFlow.first()
-        val locked = lockEnabled && !WidgetUnlock.isUnlocked(context)
-        val sections = if (locked) WidgetSections(emptyList(), emptyList()) else loadSections(context)
+        val initial = loadState(context)
+        val updates = merge(
+            SecurityPreferences(context).isLockEnabledFlow.map { },
+            UiPreferences(context).accentColorFlow.map { },
+            WidgetUnlock.changes(context),
+            PaperclipDatabase.getDatabase(context).invalidationTracker.createFlow("archive_items").map { }
+        )
+            // Each source reports its current value on start, and a sync writes in bursts
+            .debounce(200)
+            .mapLatest { loadState(context) }
         provideContent {
-            PaperclipGlanceTheme(colors) {
-                PinnedContent(context, locked, canRelock = lockEnabled && !locked, sections = sections)
+            val state by updates.collectAsState(initial)
+            PaperclipGlanceTheme(state.colors) {
+                PinnedContent(context, state.locked, canRelock = state.canRelock, sections = state.sections)
             }
         }
     }
+}
+
+private class WidgetState(
+    val colors: ColorProviders?,
+    val locked: Boolean,
+    /** Unlocked from the home screen while the PIN lock is on: the lock button shows. */
+    val canRelock: Boolean,
+    val sections: WidgetSections
+)
+
+private suspend fun loadState(context: Context): WidgetState {
+    val lockEnabled = SecurityPreferences(context).isLockEnabledFlow.first()
+    val locked = lockEnabled && !WidgetUnlock.isUnlocked(context)
+    return WidgetState(
+        colors = PaperclipWidgets.colors(context),
+        locked = locked,
+        canRelock = lockEnabled && !locked,
+        sections = if (locked) WidgetSections(emptyList(), emptyList()) else loadSections(context)
+    )
 }
 
 class PinnedWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = PinnedWidget()
 }
 
-/** The lock button of a widget unlocked from the home screen. */
+/** The lock button of a widget unlocked from the home screen: locks the archive in the app too. */
 class RelockWidgetAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        WidgetUnlock.lock(context)
+        WidgetUnlock.lockAll(context)
     }
 }
 
@@ -214,7 +254,7 @@ private fun PinnedContent(context: Context, locked: Boolean, canRelock: Boolean,
                 ) {
                     Image(
                         provider = ImageProvider(R.drawable.ic_widget_lock),
-                        contentDescription = "Blocca il widget",
+                        contentDescription = "Blocca Paperclip",
                         colorFilter = ColorFilter.tint(colors.onSurfaceVariant),
                         modifier = GlanceModifier.size(18.dp)
                     )

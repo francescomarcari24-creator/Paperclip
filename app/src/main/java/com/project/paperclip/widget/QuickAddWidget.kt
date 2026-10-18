@@ -2,6 +2,8 @@ package com.project.paperclip.widget
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.dp
 import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
@@ -25,8 +27,10 @@ import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import com.project.paperclip.R
+import com.project.paperclip.data.local.UiPreferences
 import com.project.paperclip.data.model.ItemType
 import com.project.paperclip.ui.MainActivity
+import kotlinx.coroutines.flow.map
 
 /** Home screen row of buttons that open the editor for a new item. */
 class QuickAddWidget : GlanceAppWidget() {
@@ -35,8 +39,11 @@ class QuickAddWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val colors = PaperclipWidgets.colors(context)
+        val initial = PaperclipWidgets.colors(context)
+        // Followed live: a running session only recomposes on update (see PinnedWidget)
+        val updates = UiPreferences(context).accentColorFlow.map { PaperclipWidgets.colors(context) }
         provideContent {
+            val colors by updates.collectAsState(initial)
             PaperclipGlanceTheme(colors) { QuickAddContent(context) }
         }
     }
