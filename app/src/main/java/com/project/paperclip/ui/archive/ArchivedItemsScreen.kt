@@ -51,7 +51,8 @@ fun ArchivedItemsScreen(
     viewModel: MainViewModel,
     audioPlayerManager: AudioPlayerManager,
     onBackClick: () -> Unit,
-    onItemClick: (Long) -> Unit
+    onItemClick: (Long) -> Unit,
+    onEditItemClick: (Long) -> Unit
 ) {
     val archivedItems by viewModel.archivedItems.collectAsState()
     val folders by viewModel.folders.collectAsState()
@@ -169,6 +170,7 @@ fun ArchivedItemsScreen(
                             onTogglePin = { viewModel.togglePin(itemWithDetails) },
                             onToggleArchive = { viewModel.toggleArchive(itemWithDetails) },
                             onDeleteItem = { viewModel.deleteItem(itemWithDetails) },
+                            onEditItem = { onEditItemClick(itemId) },
                             onChecklistToggle = { checklistItemId, isChecked ->
                                 viewModel.updateChecklistItem(itemWithDetails, checklistItemId, isChecked)
                             },

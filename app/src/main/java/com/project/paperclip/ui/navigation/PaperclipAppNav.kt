@@ -148,6 +148,10 @@ fun PaperclipAppNav(
                 onItemClick = { itemId ->
                     navController.navigate(Destinations.detailRoute(itemId))
                 },
+                onEditItemClick = { itemId ->
+                    addEditViewModel.loadItem(itemId)
+                    navController.navigate(Destinations.addEditRoute(itemId))
+                },
                 onManageFoldersTagsClick = {
                     navController.navigate(Destinations.FOLDERS_TAGS)
                 },
@@ -178,6 +182,10 @@ fun PaperclipAppNav(
                 onBackClick = { navController.popBackStack() },
                 onItemClick = { itemId ->
                     navController.navigate(Destinations.detailRoute(itemId))
+                },
+                onEditItemClick = { itemId ->
+                    addEditViewModel.loadItem(itemId)
+                    navController.navigate(Destinations.addEditRoute(itemId))
                 }
             )
         }

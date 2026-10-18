@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
@@ -89,6 +90,8 @@ fun FeedCard(
     onTogglePin: () -> Unit,
     onToggleArchive: () -> Unit,
     onDeleteItem: () -> Unit,
+    /** Opens the item straight in the editor. Null hides the menu entry. */
+    onEditItem: (() -> Unit)? = null,
     onChecklistToggle: (String, Boolean) -> Unit,
     onOpenVideo: ((String, String) -> Unit)? = null,
     /** Long press: starts the multi-selection. Null where selection isn't available. */
@@ -381,6 +384,18 @@ fun FeedCard(
                                 onDismissRequest = { menuExpanded = false },
                                 shape = RoundedCornerShape(16.dp)
                             ) {
+                                if (onEditItem != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Modifica") },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onEditItem()
+                                        },
+                                        leadingIcon = {
+                                            Icon(Icons.Default.Edit, contentDescription = null)
+                                        }
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text(if (item.isPinned) "Rimuovi Pin" else "Fissa in alto") },
                                     onClick = {

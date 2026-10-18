@@ -122,6 +122,7 @@ fun FeedScreen(
     audioPlayerManager: AudioPlayerManager,
     onAddNewItemClick: () -> Unit,
     onItemClick: (Long) -> Unit,
+    onEditItemClick: (Long) -> Unit,
     onManageFoldersTagsClick: () -> Unit,
     onOpenArchivedClick: () -> Unit,
     onOpenSettingsClick: () -> Unit
@@ -385,6 +386,7 @@ fun FeedScreen(
                                     onTogglePin = { viewModel.togglePin(itemWithDetails) },
                                     onToggleArchive = { viewModel.toggleArchive(itemWithDetails) },
                                     onDeleteItem = { viewModel.deleteItem(itemWithDetails) },
+                                    onEditItem = { onEditItemClick(itemId) },
                                     onChecklistToggle = { checklistItemId, isChecked ->
                                         viewModel.updateChecklistItem(itemWithDetails, checklistItemId, isChecked)
                                     },
