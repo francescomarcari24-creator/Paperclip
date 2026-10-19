@@ -5,15 +5,18 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
-import androidx.room.withTransaction
 import com.google.gson.Gson
 import com.project.paperclip.data.local.PaperclipDatabase
 import com.project.paperclip.data.model.ArchiveItem
 import com.project.paperclip.data.model.Folder
-import com.project.paperclip.data.model.FolderTree
 import com.project.paperclip.data.model.ItemContent
 import com.project.paperclip.data.model.ItemTagCrossRef
 import com.project.paperclip.data.model.Tag
+import com.project.paperclip.sharing.ArchiveMerger
+import com.project.paperclip.sharing.ArchiveRows
+import com.project.paperclip.sharing.ShareSelection
+import com.project.paperclip.sharing.SharedFolders
+import com.project.paperclip.sharing.TrustedDevices
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,13 +34,55 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.MessageDigest
 import java.util.UUID
+import kotlin.math.abs
 
 data class PeerDevice(
     val id: String,
     val name: String,
     val ip: String,
     val port: Int
+) {
+    /** The device id the peer uses in its requests (its service name without the prefix). */
+    val deviceId: String get() = id.removePrefix(SERVICE_PREFIX)
+}
+
+private const val SERVICE_PREFIX = "Paperclip_"
+
+/** Another phone offering to share one of its folders with this one. */
+data class FolderInvite(
+    val shareId: String,
+    val folderName: String,
+    val fromDeviceId: String,
+    val fromName: String,
+    val secret: String,
+    val port: Int,
+    /** Filled in from the connection, not trusted from the body. */
+    val ip: String = ""
+)
+
+/** A pairing request or its answer (POST /pair/request): who it is and its public key. */
+data class PairingMessage(val deviceId: String, val name: String, val publicKey: String)
+
+/** A pairing waiting for the user to compare [code] on the two phones. */
+data class PendingPairing(
+    val deviceId: String,
+    val name: String,
+    val code: String,
+    val secret: String,
+    /** Started here (true) or by the other device. */
+    val outgoing: Boolean
+)
+
+/** The rows of a shared folder, sent to a partner: [rootFolderId] is the shared folder among [folders]. */
+data class SharedFolderPayload(
+    val rootFolderId: Long,
+    val folders: List<Folder>,
+    val tags: List<Tag>,
+    val items: List<ArchiveItem>,
+    val crossRefs: List<ItemTagCrossRef>,
+    val contents: List<ItemContent>?
 )
 
 /** Database snapshot exchanged by peers. Media files are fetched separately via GET /media/<name>. */
@@ -56,6 +101,13 @@ data class SyncPayload(
  * Local-network sync without a server. Each device runs a minimal HTTP server on a random port,
  * advertised over NSD. A sync pulls the peer's payload (GET /sync), merges it, then pushes the
  * local payload (POST /sync) so the peer merges too.
+ *
+ * The whole archive goes only to the user's own devices, paired once (TrustedDevices, POST
+ * /pair/request): /sync and /media requests are signed with the key agreed then, others refused.
+ *
+ * Shared folders (SharedFolders) use the same server with other people's phones: an invitation
+ * (POST /share/invite) agrees on a secret, then GET and POST /share/<id> exchange only that
+ * folder, signed with it. Those partners are refused the whole-archive /sync.
  */
 class P2PSyncManager(
     private val context: Context,
@@ -105,6 +157,20 @@ class P2PSyncManager(
 
     private val _localIpAddress = MutableStateFlow<String?>(null)
     val localIpAddress: StateFlow<String?> = _localIpAddress
+
+    private val sharedFolders = SharedFolders.get(context)
+    private val trustedDevices = TrustedDevices.get(context)
+    private val merger = ArchiveMerger(database)
+
+    private val _pendingPairing = MutableStateFlow<PendingPairing?>(null)
+    val pendingPairing: StateFlow<PendingPairing?> = _pendingPairing
+
+    /** Invitations received while P2P runs, waiting for the user's answer. */
+    private val _incomingInvites = MutableStateFlow<List<FolderInvite>>(emptyList())
+    val incomingInvites: StateFlow<List<FolderInvite>> = _incomingInvites
+
+    /** Partners already synced in this session: shared folders sync once, when the partner shows up. */
+    private val autoSynced = mutableSetOf<String>()
 
     fun startP2P() {
         val current = Any()
@@ -161,25 +227,32 @@ class P2PSyncManager(
             isResolving = false
         }
         _discoveredPeers.value = emptyList()
+        _incomingInvites.value = emptyList()
+        _pendingPairing.value = null
+        synchronized(autoSynced) { autoSynced.clear() }
         _statusMessage.value = "P2P Disattivato"
     }
 
+    /** Syncs the whole archive with [peer], one of the user's paired devices (TrustedDevices). */
     fun syncWithPeer(peer: PeerDevice) {
+        val trusted = trustedDevices.byId(peer.deviceId) ?: return
         if (_isSyncing.value) return
         _isSyncing.value = true
         _statusMessage.value = "Sincronizzazione in corso con ${peer.name}..."
 
         scope.launch {
             try {
-                val remotePayload = exchange(peer.ip, peer.port, "GET /sync") { head, input ->
+                val remotePayload = exchange(peer.ip, peer.port, "GET /sync", headers = signedHeaders(trusted.secret, "GET", "/sync")) { head, input ->
+                    if (head.status == 403) throw IOException(NOT_PAIRED_MESSAGE)
                     if (!head.isOk) throw IOException(head.firstLine)
                     gson.fromJson(input.readBody(head.contentLength), SyncPayload::class.java)
                 }
                 _statusMessage.value = "Ricezione ed elaborazione dati da ${peer.name}..."
-                mergePayload(remotePayload, peer.ip, peer.port)
+                mergePayload(remotePayload, peer.ip, peer.port, trusted.secret)
 
                 val localJson = gson.toJson(buildLocalPayload()).toByteArray(Charsets.UTF_8)
-                exchange(peer.ip, peer.port, "POST /sync", localJson) { head, _ ->
+                exchange(peer.ip, peer.port, "POST /sync", localJson, signedHeaders(trusted.secret, "POST", "/sync")) { head, _ ->
+                    if (head.status == 403) throw IOException(NOT_PAIRED_MESSAGE)
                     if (!head.isOk) throw IOException(head.firstLine)
                 }
                 _statusMessage.value = "Sincronizzazione completata con successo con ${peer.name}!"
@@ -270,6 +343,10 @@ class P2PSyncManager(
                     _discoveredPeers.update { peers ->
                         if (peers.any { it.id == peer.id }) peers else peers + peer
                     }
+                    // Someone a folder is shared with: their screen is open too, sync it now
+                    if (peer.deviceId in sharedFolders.partnerIds() && synchronized(autoSynced) { autoSynced.add(peer.deviceId) }) {
+                        syncSharedFolders(peer)
+                    }
                 }
                 done()
             }
@@ -290,7 +367,17 @@ class P2PSyncManager(
             val method = parts.getOrNull(0)
             val path = parts.getOrNull(1).orEmpty()
 
+            val peerIp = socket.inetAddress?.hostAddress
+            // The whole archive (and any file) only to a paired device of the user, with a valid
+            // signature; the people folders are shared with get those folders only
+            val trusted = trustedDevices.byId(head.headers[HEADER_DEVICE])
+                ?.takeIf { head.isSignedBy(it.secret, it.deviceId, method.orEmpty(), path) }
+
             when {
+                path == "/sync" && trusted == null -> {
+                    output.writeHttpHead(STATUS_FORBIDDEN, 0)
+                    output.flush()
+                }
                 method == "GET" && path == "/sync" -> {
                     val body = gson.toJson(buildLocalPayload()).toByteArray(Charsets.UTF_8)
                     output.writeHttpHead(STATUS_OK, body.size.toLong())
@@ -301,14 +388,73 @@ class P2PSyncManager(
                     val payload = gson.fromJson(input.readBody(head.contentLength), SyncPayload::class.java)
                     output.writeHttpHead(STATUS_OK, 0)
                     output.flush()
-                    val peerIp = socket.inetAddress?.hostAddress
-                    if (payload != null && peerIp != null) mergePayload(payload, peerIp, payload.port)
+                    if (payload != null && peerIp != null && trusted != null) mergePayload(payload, peerIp, payload.port, trusted.secret)
+                }
+                method == "POST" && path == "/pair/request" -> {
+                    val request = runCatching {
+                        gson.fromJson(input.readBody(head.contentLength), PairingMessage::class.java)
+                    }.getOrNull()
+                    val response = request?.takeIf { it.deviceId == head.headers[HEADER_DEVICE] }?.let(::answerPairing)
+                    if (response == null) {
+                        output.writeHttpHead(STATUS_FORBIDDEN, 0)
+                    } else {
+                        val body = gson.toJson(response).toByteArray(Charsets.UTF_8)
+                        output.writeHttpHead(STATUS_OK, body.size.toLong())
+                        output.write(body)
+                    }
+                    output.flush()
+                }
+                method == "POST" && path == "/share/invite" -> {
+                    val invite = runCatching {
+                        gson.fromJson(input.readBody(head.contentLength), FolderInvite::class.java)
+                    }.getOrNull()
+                    val valid = invite != null && peerIp != null && invite.fromDeviceId == head.headers[HEADER_DEVICE]
+                    output.writeHttpHead(if (valid) STATUS_OK else STATUS_FORBIDDEN, 0)
+                    output.flush()
+                    if (valid) {
+                        // Already accepted (invited again): nothing to ask
+                        if (sharedFolders.byId(invite.shareId) == null) {
+                            _incomingInvites.update { list -> list.filterNot { it.shareId == invite.shareId } + invite.copy(ip = peerIp) }
+                        }
+                    }
+                }
+                path.startsWith("/share/") -> {
+                    val signed = head.signedPartner(path.removePrefix("/share/"), method.orEmpty(), path)
+                    when {
+                        signed == null -> {
+                            output.writeHttpHead(STATUS_FORBIDDEN, 0)
+                            output.flush()
+                        }
+                        method == "GET" -> {
+                            val body = gson.toJson(sharedPayload(signed.first)).toByteArray(Charsets.UTF_8)
+                            output.writeHttpHead(STATUS_OK, body.size.toLong())
+                            output.write(body)
+                            output.flush()
+                        }
+                        method == "POST" -> {
+                            val payload = gson.fromJson(input.readBody(head.contentLength), SharedFolderPayload::class.java)
+                            output.writeHttpHead(STATUS_OK, 0)
+                            output.flush()
+                            val (share, partner) = signed
+                            // Where its own server listens, to download the media it brings
+                            val peerPort = head.headers[HEADER_PORT]?.toIntOrNull()
+                            if (payload != null && peerIp != null && peerPort != null) {
+                                mergeShared(share, partner, payload, peerIp, peerPort)
+                                sharedFolders.markSynced(share.id, partner.deviceId)
+                            }
+                        }
+                    }
                 }
                 method == "GET" && path.startsWith("/media/") -> {
                     // Serve only from mediaDir, by bare file name (no path traversal)
-                    val file = File(mediaDir, path.substringAfterLast('/')).takeIf { it.isFile }
-                    if (file == null) {
-                        output.writeHttpHead(STATUS_NOT_FOUND, 0)
+                    val name = path.substringAfterLast('/')
+                    val file = File(mediaDir, name).takeIf { it.isFile }
+                    // A paired device gets any file, a partner only those of the folder shared with them
+                    val allowed = trusted != null || head.headers[HEADER_SHARE]?.let { shareId ->
+                        head.signedPartner(shareId, "GET", path)?.let { (share, _) -> sharedMediaNames(share).contains(name) }
+                    } == true
+                    if (file == null || !allowed) {
+                        output.writeHttpHead(if (allowed) STATUS_NOT_FOUND else STATUS_FORBIDDEN, 0)
                     } else {
                         output.writeHttpHead(STATUS_OK, file.length())
                         file.inputStream().use { it.copyTo(output) }
@@ -340,91 +486,31 @@ class P2PSyncManager(
     )
 
     /**
-     * Merges a peer's snapshot. Items are matched by (title, createdAt) since ids are local to
-     * each device; the most recently updated version wins. Folders match by path, tags by name.
+     * Merges a peer's snapshot (ArchiveMerger): items by (title, createdAt), the most recently
+     * updated version wins; folders by path, tags by name.
      */
-    private suspend fun mergePayload(payload: SyncPayload, peerIp: String, peerPort: Int) {
-        val archiveDao = database.archiveDao()
-        val folderDao = database.folderDao()
-        val tagDao = database.tagDao()
-
-        val localItems = archiveDao.getAllItems().associateBy { it.title to it.createdAt }
-        val itemsToApply = payload.items
-            .filter { remote ->
-                val local = localItems[remote.title to remote.createdAt]
-                local == null || remote.updatedAt > local.updatedAt
-            }
-            // Fetch missing media before the transaction: network I/O must not hold the DB lock
-            .map { remote ->
-                remote.copy(
-                    contentUrl = localizeMedia(remote.contentUrl, peerIp, peerPort),
-                    previewImageUrl = localizeMedia(remote.previewImageUrl, peerIp, peerPort)
-                )
-            }
-        val remoteTagIdsByItem = payload.crossRefs.groupBy({ it.itemId }, { it.tagId })
-        // Only content built from the item's current URL or file on the peer: an older one is stale
-        val remoteUrls = payload.items.associate { it.id to it.contentUrl }
-        val remoteContents = payload.contents.orEmpty()
-            .filter { it.sourceKey == remoteUrls[it.itemId] }
-            .associateBy { it.itemId }
-        val contentDao = database.itemContentDao()
-
-        database.withTransaction {
-            // Folders match by their whole path ("Lavoro/Idee" and "Casa/Idee" stay apart).
-            // Parents come first in the tree's order, so a new subfolder finds its parent's local id
-            val localTree = FolderTree(folderDao.getAllFolders())
-            val localByPath = localTree.entries.associateTo(mutableMapOf()) { localTree.pathOf(it.folder.id) to it.folder.id }
-            val remoteTree = FolderTree(payload.folders)
-            val folderIdMap = mutableMapOf<Long, Long>()
-            remoteTree.entries.forEach { (folder, _) ->
-                val path = remoteTree.pathOf(folder.id)
-                folderIdMap[folder.id] = localByPath.getOrPut(path) {
-                    folderDao.insertFolder(folder.copy(id = 0, parentId = folder.parentId?.let { folderIdMap[it] }))
-                }
-            }
-            val localTags = tagDao.getAllTags().associateBy { it.name }
-            val tagIdMap = payload.tags.associate { tag ->
-                tag.id to (localTags[tag.name]?.id ?: tagDao.insertTag(tag.copy(id = 0)))
-            }
-
-            itemsToApply.forEach { remote ->
-                val local = localItems[remote.title to remote.createdAt]
-                val merged = remote.copy(id = local?.id ?: 0, folderId = remote.folderId?.let { folderIdMap[it] })
-                val itemId = if (local != null) {
-                    archiveDao.updateItem(merged)
-                    local.id
-                } else {
-                    archiveDao.insertItem(merged)
-                }
-                archiveDao.clearTagsForItem(itemId)
-                remoteTagIdsByItem[remote.id].orEmpty()
-                    .mapNotNull { tagIdMap[it] }
-                    .forEach { archiveDao.insertItemTagCrossRef(ItemTagCrossRef(itemId = itemId, tagId = it)) }
-                // Keyed to the local media path, so the indexer doesn't extract the file again
-                val mergedUrl = merged.contentUrl
-                val content = remoteContents[remote.id]
-                if (content != null && mergedUrl != null) {
-                    contentDao.upsert(content.copy(itemId = itemId, sourceKey = mergedUrl))
-                }
-            }
+    private suspend fun mergePayload(payload: SyncPayload, peerIp: String, peerPort: Int, secret: String) {
+        val rows = ArchiveRows(payload.folders, payload.tags, payload.items, payload.crossRefs, payload.contents)
+        merger.merge(rows, ArchiveMerger.FolderPlacement.ByPath) { path ->
+            localizeMedia(path, peerIp, peerPort, signedHeaders(secret, "GET", "/media/${path?.substringAfterLast('/')}"))
         }
     }
 
     /** Maps a peer's media path to the local media folder, downloading the file if missing. */
-    private fun localizeMedia(path: String?, peerIp: String, peerPort: Int): String? {
+    private fun localizeMedia(path: String?, peerIp: String, peerPort: Int, headers: Map<String, String>): String? {
         if (path.isNullOrBlank() || path.startsWith("http://") || path.startsWith("https://")) return path
         val fileName = path.substringAfterLast('/')
         val localFile = File(mediaDir, fileName)
         if (!(localFile.isFile && localFile.length() > 0)) {
-            downloadMedia(peerIp, peerPort, fileName, localFile)
+            downloadMedia(peerIp, peerPort, fileName, localFile, headers)
         }
         return localFile.absolutePath
     }
 
-    private fun downloadMedia(peerIp: String, peerPort: Int, fileName: String, destFile: File) {
+    private fun downloadMedia(peerIp: String, peerPort: Int, fileName: String, destFile: File, headers: Map<String, String>) {
         val tempFile = File(destFile.parentFile, "${destFile.name}.part")
         try {
-            exchange(peerIp, peerPort, "GET /media/$fileName") { head, input ->
+            exchange(peerIp, peerPort, "GET /media/$fileName", headers = headers) { head, input ->
                 if (!head.isOk) return@exchange
                 tempFile.outputStream().use { out -> input.copyExactly(out, head.contentLength) }
                 tempFile.renameTo(destFile)
@@ -438,24 +524,203 @@ class P2PSyncManager(
 
     // endregion
 
-    // region Minimal HTTP framing
+    // region Shared folders
 
-    private class HttpHead(val firstLine: String, val contentLength: Long) {
-        // Request lines start with the method, responses with "HTTP/1.1 <code>"
-        val isOk: Boolean get() = firstLine.split(" ").getOrNull(1) == "200"
+    /**
+     * Offers the folder [folderId] to [peer]: it is stored as a partner of the share at once,
+     * and synced once the other side accepts.
+     */
+    fun invite(peer: PeerDevice, folderId: Long, folderName: String) {
+        scope.launch {
+            val secret = SharedFolders.newSecret()
+            val shareId = sharedFolders.addPartner(folderId, SharedFolders.Partner(peer.deviceId, peer.name, secret))
+            val invite = FolderInvite(shareId, folderName, deviceId, ShareSelection.deviceName(context), secret, localPort)
+            try {
+                exchange(peer.ip, peer.port, "POST /share/invite", gson.toJson(invite).toByteArray(Charsets.UTF_8)) { head, _ ->
+                    if (!head.isOk) throw IOException(head.firstLine)
+                }
+                _statusMessage.value = "Invito inviato a ${peer.name}: deve accettarlo sul suo telefono"
+            } catch (e: Exception) {
+                sharedFolders.removePartner(shareId, peer.deviceId)
+                _statusMessage.value = "Invito non inviato: ${e.localizedMessage}"
+            }
+        }
     }
 
-    /** Sends one request on a fresh connection and hands the response to [readResponse]. */
+    /** Accepts [invite]: a new folder here becomes the shared one, filled by a first sync. */
+    fun acceptInvite(invite: FolderInvite) {
+        _incomingInvites.update { list -> list.filterNot { it.shareId == invite.shareId } }
+        scope.launch {
+            val existing = database.folderDao().getAllFolders().filter { it.parentId == null }.map { it.name }.toSet()
+            val name = if (invite.folderName !in existing) invite.folderName else "${invite.folderName} (${invite.fromName})"
+            val folderId = database.folderDao().insertFolder(Folder(name = name))
+            sharedFolders.addPartner(folderId, SharedFolders.Partner(invite.fromDeviceId, invite.fromName, invite.secret), invite.shareId)
+            val share = sharedFolders.byId(invite.shareId) ?: return@launch
+            val partner = share.partners.first { it.deviceId == invite.fromDeviceId }
+            syncShare(share, partner, invite.ip, invite.port)
+        }
+    }
+
+    fun declineInvite(invite: FolderInvite) {
+        _incomingInvites.update { list -> list.filterNot { it.shareId == invite.shareId } }
+    }
+
+    /** Syncs every folder shared with [peer]. */
+    fun syncSharedFolders(peer: PeerDevice) {
+        scope.launch {
+            sharedFolders.shares.value.forEach { share ->
+                share.partners.firstOrNull { it.deviceId == peer.deviceId }?.let { syncShare(share, it, peer.ip, peer.port) }
+            }
+        }
+    }
+
+    private suspend fun syncShare(share: SharedFolders.Share, partner: SharedFolders.Partner, ip: String, port: Int) {
+        val folderName = database.folderDao().getAllFolders().firstOrNull { it.id == share.folderId }?.name ?: return
+        _isSyncing.value = true
+        _statusMessage.value = "Sincronizzazione di \"$folderName\" con ${partner.name}..."
+        try {
+            val path = "/share/${share.id}"
+            val remote = exchange(ip, port, "GET $path", headers = signedHeaders(partner.secret, "GET", path)) { head, input ->
+                if (!head.isOk) throw IOException(if (head.status == 403) "${partner.name} non condivide più questa cartella" else head.firstLine)
+                gson.fromJson(input.readBody(head.contentLength), SharedFolderPayload::class.java)
+            }
+            mergeShared(share, partner, remote, ip, port)
+            val local = gson.toJson(sharedPayload(share)).toByteArray(Charsets.UTF_8)
+            exchange(ip, port, "POST $path", local, signedHeaders(partner.secret, "POST", path)) { head, _ ->
+                if (!head.isOk) throw IOException(head.firstLine)
+            }
+            sharedFolders.markSynced(share.id, partner.deviceId)
+            _statusMessage.value = "\"$folderName\" sincronizzata con ${partner.name}"
+        } catch (e: Exception) {
+            _statusMessage.value = "Cartella \"$folderName\" non sincronizzata: ${e.localizedMessage}"
+        } finally {
+            _isSyncing.value = false
+        }
+    }
+
+    /** File names of the media in the shared folder: all a partner may download. */
+    private suspend fun sharedMediaNames(share: SharedFolders.Share): Set<String> =
+        ShareSelection.ofFolder(database, share.folderId, includeTrashed = true).items
+            .flatMap { listOfNotNull(it.contentUrl, it.previewImageUrl) }
+            .map { it.substringAfterLast('/') }
+            .toSet()
+
+    private suspend fun sharedPayload(share: SharedFolders.Share): SharedFolderPayload {
+        val rows = ShareSelection.ofFolder(database, share.folderId, includeTrashed = true)
+        return SharedFolderPayload(share.folderId, rows.folders, rows.tags, rows.items, rows.crossRefs, rows.contents)
+    }
+
+    private suspend fun mergeShared(
+        share: SharedFolders.Share,
+        partner: SharedFolders.Partner,
+        payload: SharedFolderPayload,
+        ip: String,
+        port: Int
+    ) {
+        val rows = ArchiveRows(payload.folders, payload.tags, payload.items, payload.crossRefs, payload.contents)
+        merger.merge(rows, ArchiveMerger.FolderPlacement.IntoFolder(payload.rootFolderId, share.folderId)) { path ->
+            val name = path?.substringAfterLast('/')
+            localizeMedia(path, ip, port, signedHeaders(partner.secret, "GET", "/media/$name") + (HEADER_SHARE to share.id))
+        }
+    }
+
+    /** The share [shareId] and its partner that signed this request; null if none did. */
+    private fun HttpHead.signedPartner(shareId: String, method: String, path: String): Pair<SharedFolders.Share, SharedFolders.Partner>? {
+        val share = sharedFolders.byId(shareId) ?: return null
+        val partner = share.partners.firstOrNull { it.deviceId == headers[HEADER_DEVICE] } ?: return null
+        return if (isSignedBy(partner.secret, partner.deviceId, method, path)) share to partner else null
+    }
+
+    // endregion
+
+    // region Signed requests and pairing
+
+    /**
+     * Headers that prove a request comes from this device, holder of [secret] (a paired device's
+     * or a shared folder partner's): see [isSignedBy].
+     */
+    private fun signedHeaders(secret: String, method: String, path: String): Map<String, String> {
+        val time = System.currentTimeMillis().toString()
+        return mapOf(
+            HEADER_TIME to time,
+            HEADER_SIGNATURE to SharedFolders.sign(secret, "$method $path $time $deviceId")
+        )
+    }
+
+    /** Whether the request was signed recently by [senderId] with [secret]. */
+    private fun HttpHead.isSignedBy(secret: String, senderId: String, method: String, path: String): Boolean {
+        val time = headers[HEADER_TIME]?.toLongOrNull() ?: return false
+        if (abs(System.currentTimeMillis() - time) > SIGNATURE_MAX_AGE_MS) return false
+        val expected = SharedFolders.sign(secret, "$method $path $time $senderId")
+        val given = headers[HEADER_SIGNATURE] ?: return false
+        return MessageDigest.isEqual(expected.toByteArray(), given.toByteArray())
+    }
+
+    /** Starts pairing with [peer]: both screens then show the same code to confirm. */
+    fun requestPairing(peer: PeerDevice) {
+        scope.launch {
+            try {
+                val pairing = TrustedDevices.Pairing()
+                val request = PairingMessage(deviceId, ShareSelection.deviceName(context), pairing.publicKey)
+                val response = exchange(peer.ip, peer.port, "POST /pair/request", gson.toJson(request).toByteArray(Charsets.UTF_8)) { head, input ->
+                    if (!head.isOk) throw IOException(head.firstLine)
+                    gson.fromJson(input.readBody(head.contentLength), PairingMessage::class.java)
+                }
+                if (response.deviceId != peer.deviceId) throw IOException("Risposta da un altro dispositivo")
+                val result = pairing.derive(response.publicKey, requesterKey = pairing.publicKey, responderKey = response.publicKey)
+                _pendingPairing.value = PendingPairing(peer.deviceId, response.name, result.code, result.secret, outgoing = true)
+            } catch (e: Exception) {
+                _statusMessage.value = "Associazione non riuscita: ${e.localizedMessage}"
+            }
+        }
+    }
+
+    /** The other side of [requestPairing]: answers with this device's key and shows the code. */
+    private fun answerPairing(request: PairingMessage): PairingMessage? = runCatching {
+        val pairing = TrustedDevices.Pairing()
+        val result = pairing.derive(request.publicKey, requesterKey = request.publicKey, responderKey = pairing.publicKey)
+        _pendingPairing.value = PendingPairing(request.deviceId, request.name, result.code, result.secret, outgoing = false)
+        PairingMessage(deviceId, ShareSelection.deviceName(context), pairing.publicKey)
+    }.getOrNull()
+
+    /** The user saw the same code on both phones. Each side confirms on its own. */
+    fun confirmPairing() {
+        val pending = _pendingPairing.value ?: return
+        trustedDevices.add(TrustedDevices.Device(pending.deviceId, pending.name, pending.secret, System.currentTimeMillis()))
+        _pendingPairing.value = null
+        _statusMessage.value = "${pending.name} associato: ora potete sincronizzare tutto l'archivio"
+    }
+
+    fun cancelPairing() {
+        _pendingPairing.value = null
+    }
+
+    // endregion
+
+    // region Minimal HTTP framing
+
+    /** [headers]: by lowercase name. */
+    private class HttpHead(val firstLine: String, val contentLength: Long, val headers: Map<String, String>) {
+        // Request lines start with the method, responses with "HTTP/1.1 <code>"
+        val status: Int? get() = firstLine.split(" ").getOrNull(1)?.toIntOrNull()
+        val isOk: Boolean get() = status == 200
+    }
+
+    /**
+     * Sends one request on a fresh connection and hands the response to [readResponse]. Every
+     * request says which device it comes from ([HEADER_DEVICE]).
+     */
     private fun <T> exchange(
         ip: String,
         port: Int,
         request: String,
         body: ByteArray = ByteArray(0),
+        headers: Map<String, String> = emptyMap(),
         readResponse: (HttpHead, InputStream) -> T
     ): T = Socket(ip, port).use { socket ->
         socket.soTimeout = TIMEOUT_MS
         val output = socket.getOutputStream().buffered()
-        output.writeHttpHead("$request HTTP/1.1", body.size.toLong())
+        output.writeHttpHead("$request HTTP/1.1", body.size.toLong(), headers + (HEADER_DEVICE to deviceId) + (HEADER_PORT to localPort.toString()))
         output.write(body)
         output.flush()
         val input = socket.getInputStream().buffered()
@@ -463,21 +728,21 @@ class P2PSyncManager(
         readResponse(head, input)
     }
 
-    private fun OutputStream.writeHttpHead(firstLine: String, contentLength: Long) {
-        write("$firstLine\r\nContent-Length: $contentLength\r\n\r\n".toByteArray(Charsets.UTF_8))
+    private fun OutputStream.writeHttpHead(firstLine: String, contentLength: Long, headers: Map<String, String> = emptyMap()) {
+        val extra = headers.entries.joinToString("") { (name, value) -> "$name: $value\r\n" }
+        write("$firstLine\r\nContent-Length: $contentLength\r\n$extra\r\n".toByteArray(Charsets.UTF_8))
     }
 
     private fun InputStream.readHttpHead(): HttpHead? {
         val firstLine = readLine() ?: return null
-        var contentLength = 0L
+        val headers = mutableMapOf<String, String>()
         while (true) {
             val line = readLine()
             if (line.isNullOrEmpty()) break
-            if (line.startsWith("content-length:", ignoreCase = true)) {
-                contentLength = line.substringAfter(':').trim().toLongOrNull() ?: 0L
-            }
+            val name = line.substringBefore(':', "").trim().lowercase()
+            if (name.isNotEmpty()) headers[name] = line.substringAfter(':').trim()
         }
-        return HttpHead(firstLine, contentLength)
+        return HttpHead(firstLine, headers["content-length"]?.toLongOrNull() ?: 0L, headers)
     }
 
     /** Reads one CRLF-terminated line byte by byte, so the body that follows stays unread. */
@@ -524,6 +789,18 @@ class P2PSyncManager(
         const val TIMEOUT_MS = 60_000
         const val STATUS_OK = "HTTP/1.1 200 OK"
         const val STATUS_NOT_FOUND = "HTTP/1.1 404 Not Found"
+        const val STATUS_FORBIDDEN = "HTTP/1.1 403 Forbidden"
+        const val NOT_PAIRED_MESSAGE = "l'altro dispositivo non ti riconosce: associateli di nuovo"
+        // Lowercase: readHttpHead stores names that way
+        const val HEADER_DEVICE = "x-paperclip-device"
+        /** Port of the sender's own server, where its media can be downloaded. */
+        const val HEADER_PORT = "x-paperclip-port"
+        const val HEADER_TIME = "x-paperclip-time"
+        const val HEADER_SIGNATURE = "x-paperclip-signature"
+        /** On a media request of a partner: the share the file belongs to. */
+        const val HEADER_SHARE = "x-paperclip-share"
+        /** Allowed clock difference between the two phones, and replay window of a signed request. */
+        const val SIGNATURE_MAX_AGE_MS = 10 * 60 * 1000L
         val WIFI_INTERFACE_PREFIXES = listOf("wlan", "swlan", "ap")
 
         /**

@@ -60,6 +60,60 @@ object RichText {
         if (kind?.kind == LineKind.BULLET) "• $plain" else plain
     }
 
+    /** [text] as HTML, for pages shared outside the app; everything else is escaped. */
+    fun toHtml(text: String): String = buildString {
+        var listOpen = false
+        val paragraph = mutableListOf<String>()
+        fun flushParagraph() {
+            if (paragraph.isNotEmpty()) append("<p>").append(paragraph.joinToString("<br>")).append("</p>\n")
+            paragraph.clear()
+        }
+        for (line in text.lines()) {
+            val kind = lineKind(line)
+            val body = inlineHtml(line.substring(kind?.prefixLength ?: 0))
+            if (kind?.kind != LineKind.BULLET && listOpen) {
+                append("</ul>\n")
+                listOpen = false
+            }
+            when (kind?.kind) {
+                LineKind.HEADING_1 -> { flushParagraph(); append("<h3>").append(body).append("</h3>\n") }
+                LineKind.HEADING_2 -> { flushParagraph(); append("<h4>").append(body).append("</h4>\n") }
+                LineKind.QUOTE -> { flushParagraph(); append("<blockquote>").append(body).append("</blockquote>\n") }
+                LineKind.BULLET -> {
+                    flushParagraph()
+                    if (!listOpen) append("<ul>\n")
+                    listOpen = true
+                    append("<li>").append(body).append("</li>\n")
+                }
+                null -> if (line.isBlank()) flushParagraph() else paragraph += body
+            }
+        }
+        flushParagraph()
+        if (listOpen) append("</ul>\n")
+    }
+
+    private fun inlineHtml(text: String): String {
+        val out = StringBuilder()
+        var last = 0
+        for (match in INLINE.findAll(text)) {
+            out.append(htmlEscape(text.substring(last, match.range.first)))
+            val groups = match.groupValues
+            when {
+                groups[6].isNotEmpty() -> Unit
+                groups[5].isNotEmpty() -> out.append("<code>").append(htmlEscape(groups[5])).append("</code>")
+                groups[1].isNotEmpty() -> out.append("<strong>").append(inlineHtml(groups[1])).append("</strong>")
+                groups[2].isNotEmpty() -> out.append("<s>").append(inlineHtml(groups[2])).append("</s>")
+                else -> out.append("<em>").append(inlineHtml(groups[3].ifEmpty { groups[4] })).append("</em>")
+            }
+            last = match.range.last + 1
+        }
+        out.append(htmlEscape(text.substring(last)))
+        return out.toString()
+    }
+
+    fun htmlEscape(text: String): String = text
+        .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+
     private fun stripInline(text: String): String = INLINE.replace(text) { match ->
         val groups = match.groupValues
         when {

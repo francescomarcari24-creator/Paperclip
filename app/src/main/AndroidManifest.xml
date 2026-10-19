@@ -70,6 +70,40 @@
             <meta-data
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
+            <!-- A .paperclip file someone shared (SharePackage) that kept its type. Most apps
+                 pass it on as a generic binary instead: see ImportFileActivity -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/vnd.paperclip" />
+            </intent-filter>
+            <intent-filter android:label="Aggiungi a Paperclip">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/vnd.paperclip" />
+            </intent-filter>
+        </activity>
+
+        <!-- Generic files from chats, mail and file managers: looks inside and opens the app only
+             for a .paperclip file. Can be turned off in the settings (setComponentEnabledSetting) -->
+        <activity
+            android:name=".ui.share.ImportFileActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Paperclip.Translucent">
+            <intent-filter android:label="Importa in Paperclip">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+            <intent-filter android:label="Importa in Paperclip">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
         </activity>
 
         <activity

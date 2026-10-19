@@ -10,11 +10,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.content.IntentCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import com.project.paperclip.backup.BackupPassword
 import com.project.paperclip.data.local.PaperclipDatabase
 import com.project.paperclip.ui.settings.RestorePasswordDialog
+import com.project.paperclip.ui.share.ImportFileActivity
+import java.io.File
 import com.project.paperclip.data.local.UiPreferences
 import com.project.paperclip.data.repository.ArchiveRepository
 import com.project.paperclip.reminder.ReminderScheduler
@@ -60,6 +63,9 @@ class MainActivity : FragmentActivity() {
 
     /** New item requested by the home screen widget: an [ItemType] name or [WIDGET_ADD_ANY]. */
     private val pendingAddType = MutableStateFlow<String?>(null)
+
+    /** A `.paperclip` file opened or shared from another app (SharePackage). */
+    private val pendingShareImport = MutableStateFlow<Uri?>(null)
 
     private val mainViewModel: MainViewModel by viewModels {
         MainViewModel.Factory(repository, fileStorageManager, uiPreferences, resurfacePreferences, reminderScheduler)
@@ -173,6 +179,14 @@ class MainActivity : FragmentActivity() {
                     onPendingOpenItemHandled = { pendingOpenItemId.value = null },
                     pendingAddType = addType,
                     onPendingAddHandled = { pendingAddType.value = null },
+                    pendingShareImport = pendingShareImport.collectAsState().value,
+                    onShareImportHandled = {
+                        // The copy made by ImportFileActivity is no longer needed
+                        pendingShareImport.value?.path?.let(::File)
+                            ?.takeIf { it.parentFile == ImportFileActivity.incomingDir(this) }
+                            ?.delete()
+                        pendingShareImport.value = null
+                    },
                     repository = repository,
                     mainViewModel = mainViewModel,
                     addEditViewModel = addEditViewModel,
@@ -225,6 +239,19 @@ class MainActivity : FragmentActivity() {
             pendingAddType.value = it
             intent.removeExtra(EXTRA_WIDGET_ADD)
         }
+        // A shared .paperclip file: opened ("Apri con") or sent to the app from the share sheet,
+        // directly (its type kept) or through ImportFileActivity, which already copied it
+        val sharedFile = intent.getStringExtra(EXTRA_SHARE_FILE)?.let { Uri.fromFile(File(it)) } ?: when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            else -> null
+        }
+        intent.removeExtra(EXTRA_SHARE_FILE)
+        if (sharedFile != null) {
+            pendingShareImport.value = sharedFile
+            // Handled: recreating the activity must not import it again
+            intent.action = Intent.ACTION_MAIN
+        }
     }
 
     override fun onStart() {
@@ -264,5 +291,7 @@ class MainActivity : FragmentActivity() {
         const val WIDGET_ADD_ANY = "ANY"
         /** [EXTRA_WIDGET_ADD] value from the launcher shortcut: a PDF from the document scanner. */
         const val ADD_SCAN = "SCAN"
+        /** Path of a received .paperclip file, copied by ImportFileActivity, to import. */
+        const val EXTRA_SHARE_FILE = "com.project.paperclip.extra.SHARE_FILE"
     }
 }

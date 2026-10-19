@@ -42,6 +42,8 @@ import com.project.paperclip.ui.highlights.HighlightsScreen
 import com.project.paperclip.ui.rules.RulesScreen
 import com.project.paperclip.ui.feeds.RssFeedsScreen
 import com.project.paperclip.ui.MainActivity
+import com.project.paperclip.ui.sharing.ShareImportDialog
+import android.net.Uri
 import com.project.paperclip.ui.viewmodel.AddEditViewModel
 import com.project.paperclip.ui.viewmodel.MainViewModel
 import com.project.paperclip.util.AudioPlayerManager
@@ -62,8 +64,10 @@ object Destinations {
     const val HIGHLIGHTS = "highlights"
     const val RULES = "rules"
     const val RSS = "rss"
+    const val SHARE_FOLDER = "share_folder/{folderId}"
 
     fun detailRoute(itemId: Long) = "detail/$itemId"
+    fun shareFolderRoute(folderId: Long) = "share_folder/$folderId"
     /** [capture]: a new photo or audio item opens straight on the in-app camera or recorder. */
     fun addEditRoute(itemId: Long = 0, initialType: String? = null, tool: Boolean = false, capture: Boolean = false): String {
         val base = if (!initialType.isNullOrEmpty()) "add_edit?itemId=$itemId&initialType=$initialType" else "add_edit?itemId=$itemId"
@@ -77,6 +81,9 @@ fun PaperclipAppNav(
     onPendingOpenItemHandled: () -> Unit,
     pendingAddType: String?,
     onPendingAddHandled: () -> Unit,
+    /** A `.paperclip` file opened from another app, to import once past the lock screen. */
+    pendingShareImport: Uri?,
+    onShareImportHandled: () -> Unit,
     repository: ArchiveRepository,
     mainViewModel: MainViewModel,
     addEditViewModel: AddEditViewModel,
@@ -130,6 +137,10 @@ fun PaperclipAppNav(
         navController.currentBackStackEntryFlow.first { it.destination.route != Destinations.LOCK }
         navController.navigate(Destinations.detailRoute(itemId)) { launchSingleTop = true }
         onPendingOpenItemHandled()
+    }
+
+    if (pendingShareImport != null && canOpenItem) {
+        ShareImportDialog(uri = pendingShareImport, onDone = onShareImportHandled)
     }
 
     // A home screen widget button opens the editor for a new item, once past the lock screen
@@ -322,7 +333,19 @@ fun PaperclipAppNav(
         composable(Destinations.FOLDERS_TAGS) {
             FolderTagManagerScreen(
                 viewModel = mainViewModel,
-                onBackClick = { navController.popBackStack() }
+                onBackClick = { navController.popBackStack() },
+                onOpenSharedFolder = { navController.navigate(Destinations.shareFolderRoute(it)) }
+            )
+        }
+
+        composable(
+            route = Destinations.SHARE_FOLDER,
+            arguments = listOf(navArgument("folderId") { type = NavType.LongType })
+        ) { backStackEntry ->
+            P2PSyncScreen(
+                p2pSyncManager = p2pSyncManager,
+                onBackClick = { navController.popBackStack() },
+                shareFolderId = backStackEntry.arguments?.getLong("folderId")
             )
         }
 

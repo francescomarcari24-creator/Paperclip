@@ -119,6 +119,15 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Attachment
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import com.project.paperclip.data.local.PaperclipDatabase
+import com.project.paperclip.sharing.HtmlPage
+import com.project.paperclip.sharing.ShareActions
+import com.project.paperclip.sharing.SharePackage
+import com.project.paperclip.sharing.ShareSelection
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CircularProgressIndicator
@@ -385,13 +394,48 @@ fun ItemDetailScreen(
                             )
                         }
 
-                        // Share Action
-                        IconButton(
-                            onClick = {
-                                shareItemContent(context, itemWithDetails!!)
+                        // Share Action: the content itself, a Paperclip file, or a web page
+                        Box {
+                            var shareMenu by remember { mutableStateOf(false) }
+                            IconButton(onClick = { shareMenu = true }) {
+                                Icon(Icons.Default.Share, contentDescription = "Condividi")
                             }
-                        ) {
-                            Icon(Icons.Default.Share, contentDescription = "Condividi")
+                            DropdownMenu(expanded = shareMenu, onDismissRequest = { shareMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Condividi contenuto") },
+                                    leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                                    onClick = {
+                                        shareMenu = false
+                                        shareItemContent(context, itemWithDetails!!)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Invia a chi usa Paperclip") },
+                                    leadingIcon = { Icon(Icons.Default.Attachment, contentDescription = null) },
+                                    onClick = {
+                                        shareMenu = false
+                                        scope.launch {
+                                            ShareActions.share(context, "application/octet-stream", "Invia con") {
+                                                val database = PaperclipDatabase.getDatabase(context)
+                                                SharePackage(context).write(ShareSelection.ofItems(database, listOf(itemId)), currentItem.title)
+                                            }
+                                        }
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Crea una pagina web") },
+                                    leadingIcon = { Icon(Icons.Default.Language, contentDescription = null) },
+                                    onClick = {
+                                        shareMenu = false
+                                        scope.launch {
+                                            ShareActions.share(context, "text/html", "Invia la pagina con") {
+                                                val database = PaperclipDatabase.getDatabase(context)
+                                                HtmlPage(context).write(ShareSelection.ofItems(database, listOf(itemId)), currentItem.title)
+                                            }
+                                        }
+                                    }
+                                )
+                            }
                         }
 
                         // Edit Action

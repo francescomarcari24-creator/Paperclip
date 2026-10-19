@@ -63,12 +63,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.project.paperclip.data.model.Tag
 import com.project.paperclip.ui.components.TWO_PANE_MIN_WIDTH
 import com.project.paperclip.ui.viewmodel.MainViewModel
+import androidx.compose.material.icons.filled.FolderShared
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.ui.platform.LocalContext
+import com.project.paperclip.sharing.SharedFolders
+import com.project.paperclip.ui.sharing.FolderShareDialog
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FolderTagManagerScreen(
     viewModel: MainViewModel,
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    /** Opens the screen of a folder shared over Wi-Fi with other people. */
+    onOpenSharedFolder: (Long) -> Unit
 ) {
     val folders by viewModel.folders.collectAsState()
     val tags by viewModel.tags.collectAsState()
@@ -84,6 +91,10 @@ fun FolderTagManagerScreen(
     var editingTag by remember { mutableStateOf<Tag?>(null) }
     var editingName by remember { mutableStateOf("") }
     val folderTree = remember(folders) { FolderTree(folders) }
+    var sharingFolder by remember { mutableStateOf<Folder?>(null) }
+    val context = LocalContext.current
+    val shares by remember { SharedFolders.get(context) }.shares.collectAsState()
+    val sharedFolderIds = remember(shares) { shares.map { it.folderId }.toSet() }
 
     val openCreateDialog = { tab: Int ->
         selectedTab = tab
@@ -123,6 +134,8 @@ fun FolderTagManagerScreen(
                 FolderTreeList(
                     tree = folderTree,
                     onAddSubfolder = { creatingFolderParent = it.id },
+                    onShare = { sharingFolder = it },
+                    sharedFolderIds = sharedFolderIds,
                     onEdit = { editingFolder = it },
                     onDelete = { deletingFolder = it },
                     modifier = modifier
@@ -229,6 +242,14 @@ fun FolderTagManagerScreen(
                         editingFolder = null
                     },
                     onDismiss = { editingFolder = null }
+                )
+            }
+
+            sharingFolder?.let { folder ->
+                FolderShareDialog(
+                    folder = folder,
+                    onShareOverWifi = { onOpenSharedFolder(folder.id) },
+                    onDismiss = { sharingFolder = null }
                 )
             }
 
@@ -409,6 +430,8 @@ private const val NO_PARENT = -1L
 private fun FolderTreeList(
     tree: FolderTree,
     onAddSubfolder: (Folder) -> Unit,
+    onShare: (Folder) -> Unit,
+    sharedFolderIds: Set<Long>,
     onEdit: (Folder) -> Unit,
     onDelete: (Folder) -> Unit,
     modifier: Modifier = Modifier
@@ -436,7 +459,11 @@ private fun FolderTreeList(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = if (depth == 0) Icons.Default.Folder else Icons.Outlined.Folder,
+                        imageVector = when {
+                            folder.id in sharedFolderIds -> Icons.Default.FolderShared
+                            depth == 0 -> Icons.Default.Folder
+                            else -> Icons.Outlined.Folder
+                        },
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary
                     )
@@ -450,6 +477,9 @@ private fun FolderTreeList(
                     )
                     IconButton(onClick = { onAddSubfolder(folder) }) {
                         Icon(Icons.Default.CreateNewFolder, contentDescription = "Nuova sottocartella", tint = MaterialTheme.colorScheme.primary)
+                    }
+                    IconButton(onClick = { onShare(folder) }) {
+                        Icon(Icons.Default.Share, contentDescription = "Condividi", tint = MaterialTheme.colorScheme.primary)
                     }
                     IconButton(onClick = { onEdit(folder) }) {
                         Icon(Icons.Default.Edit, contentDescription = "Modifica", tint = MaterialTheme.colorScheme.primary)
