@@ -73,6 +73,14 @@ class SharedFolders private constructor(context: Context) {
         shares.map { share -> if (share.id == shareId) share.copy(partners = share.partners.filterNot { it.deviceId == deviceId }) else share }
     }
 
+    /** The partner's device now goes by [name] (as it announces itself on the network). */
+    fun renamePartner(deviceId: String, name: String) {
+        if (_shares.value.none { share -> share.partners.any { it.deviceId == deviceId && it.name != name } }) return
+        update { shares ->
+            shares.map { share -> share.copy(partners = share.partners.map { if (it.deviceId == deviceId) it.copy(name = name) else it }) }
+        }
+    }
+
     fun markSynced(shareId: String, deviceId: String) = update { shares ->
         shares.map { share ->
             if (share.id != shareId) share

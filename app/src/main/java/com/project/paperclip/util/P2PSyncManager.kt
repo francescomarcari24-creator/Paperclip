@@ -124,10 +124,12 @@ class P2PSyncManager private constructor(
     private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
     private val mediaDir: File get() = FileStorageManager.mediaDir(context)
 
-    val deviceName: String = Build.MODEL
+    /** The name the user gave this device ("Galaxy S23 di Anna"), shown to the others. */
+    val deviceName: String = ShareSelection.deviceName(context)
     // Kept across launches: a new id each time made this device's leftover registrations look
     // like other devices, here and in the peers' lists
-    val deviceId: String = deviceName + "_" + stableIdSuffix(context)
+    // Built from the model, not the name: renaming the device must not undo its pairings and shares
+    val deviceId: String = Build.MODEL + "_" + stableIdSuffix(context)
     private var localPort: Int = 0
 
     /** Holders of the running server (screens, AutoSync): it stops when the last one lets go. */
@@ -320,6 +322,8 @@ class P2PSyncManager private constructor(
             serviceName = "Paperclip_$deviceId"
             serviceType = SERVICE_TYPE
             setPort(port)
+            // The readable name travels in the TXT record: the service name must stay the stable id
+            setAttribute(ATTRIBUTE_NAME, deviceName.take(MAX_NAME_LENGTH))
         }
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(info: NsdServiceInfo) {}
@@ -383,14 +387,23 @@ class P2PSyncManager private constructor(
                 val ip = serviceInfo.host?.hostAddress
                 // Also skips this device's own registrations left by an older app version
                 if (ip != null && ip != _localIpAddress.value) {
+                    val id = serviceInfo.serviceName.removePrefix(SERVICE_PREFIX)
                     val peer = PeerDevice(
                         id = serviceInfo.serviceName,
-                        name = serviceInfo.serviceName.substringAfter("Paperclip_"),
+                        // Its name; from an older version, the one given at pairing, or the bare id
+                        name = serviceInfo.attributes[ATTRIBUTE_NAME]?.toString(Charsets.UTF_8)?.takeIf { it.isNotBlank() }
+                            ?: trustedDevices.byId(id)?.name
+                            ?: id,
                         ip = ip,
                         port = serviceInfo.port
                     )
                     _discoveredPeers.update { peers ->
                         if (peers.any { it.id == peer.id }) peers else peers + peer
+                    }
+                    // Saved under an older name (the model, before names were announced, or renamed since)
+                    if (peer.name != id) {
+                        trustedDevices.byId(id)?.takeIf { it.name != peer.name }?.let { trustedDevices.add(it.copy(name = peer.name)) }
+                        sharedFolders.renamePartner(id, peer.name)
                     }
                     // Someone a folder is shared with: their screen is open too, sync it now
                     if (peer.deviceId in sharedFolders.partnerIds() && synchronized(autoSynced) { autoSynced.add(peer.deviceId) }) {
@@ -833,6 +846,10 @@ class P2PSyncManager private constructor(
 
     private companion object {
         const val SERVICE_TYPE = "_paperclip-sync._tcp"
+        /** NSD TXT attribute with the device's readable name. */
+        const val ATTRIBUTE_NAME = "name"
+        /** TXT values are limited to 255 bytes; a name is much shorter anyway. */
+        const val MAX_NAME_LENGTH = 60
         const val TIMEOUT_MS = 60_000
         const val STATUS_OK = "HTTP/1.1 200 OK"
         const val STATUS_NOT_FOUND = "HTTP/1.1 404 Not Found"
