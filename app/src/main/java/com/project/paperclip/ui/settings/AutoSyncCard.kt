@@ -21,6 +21,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -33,9 +34,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.project.paperclip.sharing.TrustedDevices
 import com.project.paperclip.sync.AutoSync
+import com.project.paperclip.util.NearbyLink
+import com.project.paperclip.util.P2PSyncManager
 
 /** "Sincronizzazione automatica" of the paired devices (AutoSync): off, with the app open, always. */
-// ACCESS_LOCAL_NETWORK is asked only when missing, which happens only on Android 17+
+// ACCESS_LOCAL_NETWORK is asked only when missing, which happens only on Android 17+; the
+// Nearby permissions are those of this Android version (NearbyLink.permissions)
 @SuppressLint("InlinedApi")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -43,7 +47,18 @@ fun AutoSyncCard(onOpenP2PSyncClick: () -> Unit) {
     val context = LocalContext.current
     val mode by AutoSync.mode.collectAsState()
     val devices by remember { TrustedDevices.get(context) }.devices.collectAsState()
-    val localNetworkLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val nearby by AutoSync.nearby.collectAsState()
+    // Local network and Nearby are both "Nearby devices" on Android 17+: one dialog
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        P2PSyncManager.Instance.get(context).refreshNearby()
+    }
+    fun requestMissing(withNearby: Boolean) {
+        val missing = buildList {
+            if (!AutoSync.localNetworkGranted(context)) add(Manifest.permission.ACCESS_LOCAL_NETWORK)
+            if (withNearby && !NearbyLink.permissionsGranted(context)) addAll(NearbyLink.permissions)
+        }
+        if (missing.isNotEmpty()) permissionLauncher.launch(missing.toTypedArray())
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -56,8 +71,8 @@ fun AutoSyncCard(onOpenP2PSyncClick: () -> Unit) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Sincronizzazione automatica", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "I tuoi dispositivi associati si aggiornano da soli quando sono sulla stessa rete Wi-Fi: " +
-                            "dopo ogni nuovo elemento o modifica, e appena si ritrovano.",
+                        "I tuoi dispositivi associati si aggiornano da soli quando sono sulla stessa rete Wi-Fi " +
+                            "(o vicini, se attivi l'opzione qui sotto): dopo ogni nuovo elemento o modifica, e appena si ritrovano.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -70,9 +85,7 @@ fun AutoSyncCard(onOpenP2PSyncClick: () -> Unit) {
                         selected = mode == option,
                         onClick = {
                             AutoSync.setMode(context, option)
-                            if (option != AutoSync.Mode.OFF && !AutoSync.localNetworkGranted(context)) {
-                                localNetworkLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
-                            }
+                            if (option != AutoSync.Mode.OFF) requestMissing(nearby)
                         },
                         label = { Text(option.label) }
                     )
@@ -83,12 +96,32 @@ fun AutoSyncCard(onOpenP2PSyncClick: () -> Unit) {
                 text = when (mode) {
                     AutoSync.Mode.OFF -> "Sincronizzi tu, da Sincronizzazione Wi-Fi P2P."
                     AutoSync.Mode.APP_OPEN -> "Avviene mentre Paperclip è aperto su entrambi i dispositivi."
-                    AutoSync.Mode.ALWAYS -> "Anche ad app chiusa: Paperclip resta in ascolto in Wi-Fi, con una notifica fissa e silenziosa. " +
+                    AutoSync.Mode.ALWAYS -> "Anche ad app chiusa: Paperclip resta in ascolto, con una notifica fissa e silenziosa. " +
                         "Usa un po' più di batteria; a schermo spento a lungo il sistema può rimandarla."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Anche senza Wi-Fi", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Quando non siete sulla stessa rete, i dispositivi associati vicini si sincronizzano via Bluetooth " +
+                            "e Wi-Fi Direct. Usa un po' più di batteria.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Switch(
+                    checked = nearby,
+                    onCheckedChange = { enabled ->
+                        AutoSync.setNearby(context, enabled)
+                        if (enabled) requestMissing(withNearby = true)
+                    }
+                )
+            }
             if (devices.isEmpty() && mode != AutoSync.Mode.OFF) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(

@@ -138,6 +138,7 @@ dependencies {
     implementation(libs.material.color.utilities)
     // Answers the Wear OS app (module :wear)
     implementation(libs.play.services.wearable)
+    implementation(libs.play.services.nearby)
 
     // Writes highlight annotations into exported PDFs
     implementation(libs.pdfbox.android)

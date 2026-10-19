@@ -71,9 +71,12 @@ import com.project.paperclip.data.local.PaperclipDatabase
 import com.project.paperclip.sharing.SharedFolders
 import com.project.paperclip.sharing.TrustedDevices
 import com.project.paperclip.ui.components.AppTopBar
+import com.project.paperclip.sync.AutoSync
 import com.project.paperclip.ui.components.readableWidth
+import com.project.paperclip.util.NearbyLink
 import com.project.paperclip.util.P2PSyncManager
 import com.project.paperclip.util.PeerDevice
+import com.project.paperclip.util.PeerRoute
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -117,15 +120,26 @@ fun P2PSyncScreen(
     fun localNetworkGranted() = Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
     var hasLocalNetwork by remember { mutableStateOf(localNetworkGranted()) }
-    val localNetworkLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        hasLocalNetwork = it
+    // Asked together with the Nearby ones, for the paired devices with no shared Wi-Fi: on
+    // Android 17+ they are all "Nearby devices", one dialog
+    val localNetworkLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        hasLocalNetwork = localNetworkGranted()
+        p2pSyncManager.refreshNearby()
     }
-    LaunchedEffect(Unit) {
-        if (!hasLocalNetwork) localNetworkLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+    fun requestPermissions() {
+        val missing = buildList {
+            if (!localNetworkGranted()) add(Manifest.permission.ACCESS_LOCAL_NETWORK)
+            if (shareFolderId == null && trusted.isNotEmpty() && AutoSync.nearby.value && !NearbyLink.permissionsGranted(context)) {
+                addAll(NearbyLink.permissions)
+            }
+        }
+        if (missing.isNotEmpty()) localNetworkLauncher.launch(missing.toTypedArray())
     }
+    LaunchedEffect(Unit) { requestPermissions() }
     // Back from the app settings, where it may have been allowed
     LifecycleResumeEffect(Unit) {
         hasLocalNetwork = localNetworkGranted()
+        p2pSyncManager.refreshNearby()
         onPauseOrDispose { }
     }
 
@@ -178,7 +192,7 @@ fun P2PSyncScreen(
 
             if (!hasLocalNetwork) {
                 LocalNetworkPermissionCard(
-                    onRequest = { localNetworkLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK) },
+                    onRequest = { requestPermissions() },
                     onOpenSettings = {
                         context.startActivity(
                             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri())
@@ -194,7 +208,8 @@ fun P2PSyncScreen(
                         "Riceverà solo questa cartella; da allora si allineerà ogni volta che avrete entrambi questa schermata aperta."
                 } else {
                     "Assicurati che entrambi i dispositivi siano sulla stessa rete Wi-Fi ed abbiano questa schermata aperta. " +
-                        "La prima volta associa i tuoi dispositivi: solo quelli associati possono sincronizzare tutto l'archivio. " +
+                        "La prima volta associa i tuoi dispositivi: solo quelli associati possono sincronizzare tutto l'archivio, " +
+                        "e da allora si trovano anche senza Wi-Fi, via Bluetooth, quando sono vicini. " +
                         "Per condividere con altre persone, usa Condividi su una cartella."
                 }
             )
@@ -289,10 +304,11 @@ fun P2PSyncScreen(
                         PeerCard(
                             peer = peer,
                             subtitle = when {
+                                isTrusted && peer.isNearby -> "Tuo dispositivo associato • via Bluetooth"
                                 isTrusted -> "Tuo dispositivo associato"
                                 isPartner -> "Condividi: " + shares.filter { s -> s.partners.any { it.deviceId == peer.deviceId } }
                                     .joinToString(", ") { folderNames[it.folderId] ?: "…" }
-                                else -> "IP: ${peer.ip}"
+                                else -> (peer.route as? PeerRoute.Lan)?.let { "IP: ${it.ip}" }.orEmpty()
                             },
                             icon = if (isPartner && !isTrusted) Icons.Default.Person else Icons.Default.Phonelink,
                             action = when {

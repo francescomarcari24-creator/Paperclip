@@ -26,6 +26,7 @@ import com.project.paperclip.R
 import com.project.paperclip.data.local.PaperclipDatabase
 import com.project.paperclip.sharing.TrustedDevices
 import com.project.paperclip.ui.MainActivity
+import com.project.paperclip.util.NearbyLink
 import com.project.paperclip.util.P2PSyncManager
 import com.project.paperclip.util.PeerDevice
 import com.project.paperclip.util.localWifiAddress
@@ -47,8 +48,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Keeps the user's paired devices (TrustedDevices) in sync by themselves while they are on the
- * same Wi-Fi: a change here (new item, edit, deletion) is sent to the paired devices in reach,
- * and two devices catch up as soon as they see each other.
+ * same Wi-Fi, or close to each other with no network at all when [nearby] is on (NearbyLink:
+ * Bluetooth, Wi-Fi Direct): a change here (new item, edit, deletion) is sent to the paired
+ * devices in reach, and two devices catch up as soon as they see each other.
  *
  * Both sides must be listening: with [Mode.APP_OPEN] the server runs while the app is on
  * screen, with [Mode.ALWAYS] also in the background, kept alive by [AutoSyncService].
@@ -59,6 +61,10 @@ object AutoSync {
 
     private val _mode = MutableStateFlow(Mode.APP_OPEN)
     val mode: StateFlow<Mode> = _mode.asStateFlow()
+
+    private val _nearby = MutableStateFlow(true)
+    /** Whether paired devices are also reached with no shared Wi-Fi, through Nearby. */
+    val nearby: StateFlow<Boolean> = _nearby.asStateFlow()
 
     private val appVisible = MutableStateFlow(false)
     private val onWifi = MutableStateFlow(false)
@@ -73,14 +79,16 @@ object AutoSync {
         appContext = context.applicationContext
         _mode.value = prefs(appContext).getString(KEY_MODE, null)
             ?.let { stored -> Mode.entries.firstOrNull { it.name == stored } } ?: Mode.APP_OPEN
+        _nearby.value = prefs(appContext).getBoolean(KEY_NEARBY, true)
         watchWifi(appContext, scope)
         val manager = P2PSyncManager.Instance.get(appContext)
         val trusted = TrustedDevices.get(appContext)
 
+        scope.launch { _nearby.collect { manager.setNearbyEnabled(it) } }
         scope.launch {
-            combine(_mode, appVisible, onWifi, trusted.devices) { mode, visible, wifi, devices ->
-                mode != Mode.OFF && (mode == Mode.ALWAYS || visible) && wifi && devices.isNotEmpty() &&
-                    localNetworkGranted(appContext)
+            combine(_mode, appVisible, onWifi, trusted.devices, _nearby) { mode, visible, wifi, devices, nearby ->
+                mode != Mode.OFF && (mode == Mode.ALWAYS || visible) && devices.isNotEmpty() &&
+                    ((wifi && localNetworkGranted(appContext)) || (nearby && NearbyLink.permissionsGranted(appContext)))
             }.distinctUntilChanged().collectLatest { run ->
                 // A change made just before leaving the app still goes out; back in time, nothing stops
                 if (!run) delay(STOP_GRACE_MS)
@@ -137,8 +145,14 @@ object AutoSync {
     suspend fun syncNow(context: Context): String {
         val manager = P2PSyncManager.Instance.get(context)
         val trusted = TrustedDevices.get(context)
-        if (localWifiAddress() == null) return "Collegati alla stessa rete Wi-Fi dell'altro dispositivo"
-        if (!localNetworkGranted(context)) return "Consenti l'accesso alla rete locale da Sincronizzazione Wi-Fi P2P"
+        val onWifi = localWifiAddress() != null
+        val wifiUsable = onWifi && localNetworkGranted(context)
+        val nearbyUsable = _nearby.value && NearbyLink.permissionsGranted(context)
+        if (!wifiUsable && !nearbyUsable) return when {
+            onWifi -> "Consenti l'accesso alla rete locale da Sincronizzazione Wi-Fi P2P"
+            _nearby.value -> "Senza Wi-Fi: consenti a Paperclip i dispositivi nelle vicinanze, da Sincronizzazione Wi-Fi P2P"
+            else -> "Collegati alla stessa rete Wi-Fi dell'altro dispositivo"
+        }
         manager.startP2P()
         try {
             fun paired() = manager.discoveredPeers.value.filter { trusted.byId(it.deviceId) != null }
@@ -157,6 +171,11 @@ object AutoSync {
         } finally {
             manager.stopP2P()
         }
+    }
+
+    fun setNearby(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(KEY_NEARBY, enabled) }
+        _nearby.value = enabled
     }
 
     fun setAppVisible(visible: Boolean) {
@@ -203,14 +222,15 @@ object AutoSync {
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("auto_sync", Context.MODE_PRIVATE)
 
     private const val KEY_MODE = "mode"
+    private const val KEY_NEARBY = "nearby"
     /** Edits come in bursts (typing saves, tags rewritten): one sync for all of them. */
     private const val CHANGE_DEBOUNCE_MS = 3000L
     /** How long the server stays up after the app leaves the screen ("Con l'app aperta"). */
     private const val STOP_GRACE_MS = 20_000L
     /** How often the Wi-Fi address is checked, for the hotspot case. */
     private const val WIFI_CHECK_INTERVAL_MS = 30_000L
-    /** How long the feed's sync button waits for a paired device to show up. */
-    private const val DISCOVERY_TIMEOUT_MS = 8_000L
+    /** How long the feed's sync button waits for a paired device to show up (Bluetooth is slower than NSD). */
+    private const val DISCOVERY_TIMEOUT_MS = 12_000L
 }
 
 /**
@@ -229,7 +249,7 @@ class AutoSyncService : Service() {
     private fun notification(): Notification {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "Sincronizzazione automatica", NotificationManager.IMPORTANCE_MIN).apply {
-                description = "Mostrata mentre Paperclip resta in ascolto dei tuoi dispositivi sulla rete Wi-Fi"
+                description = "Mostrata mentre Paperclip resta in ascolto dei tuoi dispositivi associati"
                 setShowBadge(false)
             }
         )
@@ -242,7 +262,7 @@ class AutoSyncService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Sincronizzazione automatica attiva")
-            .setContentText("I tuoi dispositivi si aggiornano da soli sulla stessa rete Wi-Fi")
+            .setContentText("I tuoi dispositivi associati si aggiornano da soli quando sono vicini")
             .setContentIntent(open)
             .setOngoing(true)
             .setSilent(true)
