@@ -21,6 +21,9 @@ import com.project.paperclip.reminder.ReminderScheduler
 import com.project.paperclip.security.SecurityPreferences
 import com.project.paperclip.util.FileStorageManager
 import com.project.paperclip.util.RichText
+import com.project.paperclip.util.TextScanner
+import android.graphics.Bitmap
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -76,6 +79,10 @@ class WearSyncService : WearableListenerService() {
             sendRecording(channel)
             return
         }
+        if (channel.path.startsWith(PATH_IMAGE_PREFIX)) {
+            sendImage(channel)
+            return
+        }
         if (!channel.path.startsWith(PATH_AUDIO_PREFIX)) return
         val file = FileStorageManager(applicationContext).createAudioOutputFile()
         pendingAudio[channel.key()] = file
@@ -128,6 +135,41 @@ class WearSyncService : WearableListenerService() {
             } else {
                 // The channel closes itself once the whole file is sent
                 channelClient.sendFile(channel, Uri.fromFile(file))
+            }
+        }
+    }
+
+    /**
+     * A photo the watch wants to show (channel "/paperclip/image/[trusted/]<id>"): sent as a JPEG
+     * scaled down to the watch screen, a few tens of KB instead of the original megabytes.
+     * Closed empty when it may not be shared.
+     */
+    private fun sendImage(channel: ChannelClient.Channel) {
+        val channelClient = Wearable.getChannelClient(applicationContext)
+        scope.launch {
+            try {
+                val request = channel.path.removePrefix(PATH_IMAGE_PREFIX)
+                val trusted = request.startsWith(AUDIO_TRUSTED_SEGMENT)
+                val file = request.removePrefix(AUDIO_TRUSTED_SEGMENT).toLongOrNull()
+                    ?.takeIf { isAllowed(channel.nodeId, trusted) }
+                    ?.let { loadItem(it) }
+                    ?.takeIf { it.itemType == ItemType.PHOTO }
+                    ?.contentUrl
+                    ?.let { FileStorageManager.resolveMediaFile(applicationContext, it) }
+                val bitmap = file?.let { TextScanner.loadBitmap(applicationContext, Uri.fromFile(it), WATCH_IMAGE_SIDE) }
+                if (bitmap == null) {
+                    channelClient.close(channel)
+                    return@launch
+                }
+                val scale = WATCH_IMAGE_SIDE.toFloat() / maxOf(bitmap.width, bitmap.height)
+                val scaled = if (scale < 1f) {
+                    Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+                } else bitmap
+                val bytes = java.io.ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.JPEG, WATCH_IMAGE_QUALITY, it) }.toByteArray()
+                Tasks.await(channelClient.getOutputStream(channel)).use { it.write(bytes) }
+            } catch (e: Exception) {
+                Log.w(TAG, "Image for the watch failed", e)
+                channelClient.close(channel)
             }
         }
     }
@@ -301,6 +343,12 @@ class WearSyncService : WearableListenerService() {
         const val PATH_GLANCE = "/paperclip/glance"
         /** Channel opened by the watch to play an audio item: the prefix plus [trusted/]<id>. */
         const val PATH_PLAY_PREFIX = "/paperclip/play/"
+        /** Channel opened by the watch to show a photo: the prefix plus [trusted/]<id>. */
+        const val PATH_IMAGE_PREFIX = "/paperclip/image/"
+        /** Longest side of a photo sent to the watch: about twice a watch screen, for zooming. */
+        const val WATCH_IMAGE_SIDE = 900
+        const val WATCH_IMAGE_QUALITY = 85
+        const val TAG = "WearSyncService"
         /** Channel path of a recording: the prefix plus a unique id from the watch. */
         const val PATH_AUDIO_PREFIX = "/paperclip/audio/"
         /** Path segment before the file name of a recording sent by a trusted watch. */

@@ -107,6 +107,9 @@ fun ItemDetailScreen(
                 if (current.type == "AUDIO") {
                     item { AudioPlayButton(current.id, current.audioDurationMs, phoneClient) }
                 }
+                if (current.type == "PHOTO") {
+                    item { PhotoView(current.id, phoneClient) }
+                }
                 current.description?.let { description ->
                     item {
                         Text(

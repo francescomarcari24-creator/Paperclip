@@ -1,6 +1,8 @@
 package com.project.paperclip.wear
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
 import com.google.android.gms.tasks.Task
@@ -9,8 +11,10 @@ import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.Node
 import com.google.android.gms.wearable.Wearable
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
 import java.io.File
 import org.json.JSONObject
 import kotlin.coroutines.resume
@@ -199,6 +203,34 @@ class PhoneClient(context: Context) {
         }.also { if (it == null) target.delete() }
     }
 
+    /**
+     * Downloads a photo item from the phone, already scaled down for the watch. Returns null if
+     * the phone is unreachable or doesn't share it (locked archive, item gone).
+     */
+    suspend fun fetchImage(itemId: Long): Bitmap? {
+        val channelClient = Wearable.getChannelClient(appContext)
+        return try {
+            val phone = findPhone() ?: return null
+            val trusted = if (WearTrust.isTrusted(appContext)) AUDIO_TRUSTED_SEGMENT else ""
+            val channel = channelClient.openChannel(phone.id, "$PATH_IMAGE_PREFIX$trusted$itemId").await()
+            try {
+                withTimeoutOrNull(AUDIO_TIMEOUT_MS) {
+                    withContext(Dispatchers.IO) {
+                        // A refusal closes the channel with nothing written
+                        val bytes = channelClient.getInputStream(channel).await().use { it.readBytes() }
+                        if (bytes.isEmpty()) null else BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    }
+                }
+            } finally {
+                channelClient.close(channel)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Image download failed", e)
+            cachedPhone = null
+            null
+        }
+    }
+
     /** Saves a new note or checklist in the phone's archive. Returns false if it couldn't be saved. */
     suspend fun addItem(type: String, title: String, text: String): Boolean =
         request(PATH_ADD, JSONObject().put("type", type).put("title", title).put("text", text))
@@ -276,6 +308,8 @@ class PhoneClient(context: Context) {
         /** Channel path to play an audio item: the prefix, the trusted segment if any, its id. */
         const val PATH_PLAY_PREFIX = "/paperclip/play/"
         private const val PLAYBACK_PREFIX = "playback_"
+        /** Channel path to show a photo item: the prefix, the trusted segment if any, its id. */
+        const val PATH_IMAGE_PREFIX = "/paperclip/image/"
         /** Channel path of a recording: the prefix plus the file name, unique per recording. */
         const val PATH_AUDIO_PREFIX = "/paperclip/audio/"
         /** Path segment before the file name of a recording sent by a trusted watch. */

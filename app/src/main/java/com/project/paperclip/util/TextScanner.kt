@@ -25,9 +25,9 @@ object TextScanner {
 
     /**
      * Decodes the image at [uri] upright (EXIF orientation applied) and downsampled so its
-     * longest side is at most [MAX_IMAGE_SIDE]. Returns null if it can't be decoded.
+     * longest side is at most about [maxSide]. Returns null if it can't be decoded.
      */
-    suspend fun loadBitmap(context: Context, uri: Uri): Bitmap? = withContext(Dispatchers.IO) {
+    suspend fun loadBitmap(context: Context, uri: Uri, maxSide: Int = MAX_IMAGE_SIDE): Bitmap? = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -35,7 +35,7 @@ object TextScanner {
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
 
         var sampleSize = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / (sampleSize * 2) >= MAX_IMAGE_SIDE) {
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sampleSize * 2) >= maxSide) {
             sampleSize *= 2
         }
         val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
