@@ -10,6 +10,7 @@ import com.google.gson.Gson
 import com.project.paperclip.data.local.PaperclipDatabase
 import com.project.paperclip.data.model.ArchiveItem
 import com.project.paperclip.data.model.Folder
+import com.project.paperclip.data.model.FolderTree
 import com.project.paperclip.data.model.ItemContent
 import com.project.paperclip.data.model.ItemTagCrossRef
 import com.project.paperclip.data.model.Tag
@@ -340,7 +341,7 @@ class P2PSyncManager(
 
     /**
      * Merges a peer's snapshot. Items are matched by (title, createdAt) since ids are local to
-     * each device; the most recently updated version wins. Folders and tags are matched by name.
+     * each device; the most recently updated version wins. Folders match by path, tags by name.
      */
     private suspend fun mergePayload(payload: SyncPayload, peerIp: String, peerPort: Int) {
         val archiveDao = database.archiveDao()
@@ -369,9 +370,17 @@ class P2PSyncManager(
         val contentDao = database.itemContentDao()
 
         database.withTransaction {
-            val localFolders = folderDao.getAllFolders().associateBy { it.name }
-            val folderIdMap = payload.folders.associate { folder ->
-                folder.id to (localFolders[folder.name]?.id ?: folderDao.insertFolder(folder.copy(id = 0)))
+            // Folders match by their whole path ("Lavoro/Idee" and "Casa/Idee" stay apart).
+            // Parents come first in the tree's order, so a new subfolder finds its parent's local id
+            val localTree = FolderTree(folderDao.getAllFolders())
+            val localByPath = localTree.entries.associateTo(mutableMapOf()) { localTree.pathOf(it.folder.id) to it.folder.id }
+            val remoteTree = FolderTree(payload.folders)
+            val folderIdMap = mutableMapOf<Long, Long>()
+            remoteTree.entries.forEach { (folder, _) ->
+                val path = remoteTree.pathOf(folder.id)
+                folderIdMap[folder.id] = localByPath.getOrPut(path) {
+                    folderDao.insertFolder(folder.copy(id = 0, parentId = folder.parentId?.let { folderIdMap[it] }))
+                }
             }
             val localTags = tagDao.getAllTags().associateBy { it.name }
             val tagIdMap = payload.tags.associate { tag ->

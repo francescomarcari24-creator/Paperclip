@@ -109,7 +109,9 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import com.project.paperclip.data.local.SortOrder
 import com.project.paperclip.data.model.Folder
+import com.project.paperclip.data.model.FolderTree
 import com.project.paperclip.data.model.ItemType
+import com.project.paperclip.ui.components.folderMenuItemPadding
 import com.project.paperclip.data.model.Tag
 import com.project.paperclip.ui.components.FEED_COLUMN_MIN_WIDTH
 import com.project.paperclip.ui.components.FeedCard
@@ -600,10 +602,11 @@ private fun FolderPicker(
             if (folders.isEmpty()) {
                 DropdownMenuItem(text = { Text("Nessuna cartella creata") }, onClick = {}, enabled = false)
             }
-            folders.forEach { folder ->
+            FolderTree(folders).entries.forEach { (folder, depth) ->
                 DropdownMenuItem(
                     text = { Text(folder.name) },
                     onClick = { onSelect(folder.id); expanded = false },
+                    contentPadding = folderMenuItemPadding(depth),
                     leadingIcon = {
                         Icon(
                             imageVector = if (folder.id == selectedFolderId) Icons.Filled.Folder else Icons.Outlined.Folder,

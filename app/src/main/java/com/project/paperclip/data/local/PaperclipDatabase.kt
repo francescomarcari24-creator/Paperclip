@@ -21,7 +21,7 @@ import com.project.paperclip.data.model.Tag
         ItemTagCrossRef::class,
         ItemContent::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -64,6 +64,13 @@ abstract class PaperclipDatabase : RoomDatabase() {
             }
         }
 
+        /** Nested folders. */
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE folders ADD COLUMN parentId INTEGER")
+            }
+        }
+
         @Volatile
         private var INSTANCE: PaperclipDatabase? = null
 
@@ -74,7 +81,7 @@ abstract class PaperclipDatabase : RoomDatabase() {
                     PaperclipDatabase::class.java,
                     "paperclip_database"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
                 INSTANCE = instance

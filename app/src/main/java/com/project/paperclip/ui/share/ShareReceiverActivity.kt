@@ -57,6 +57,8 @@ import com.project.paperclip.data.local.PaperclipDatabase
 import com.project.paperclip.data.local.UiPreferences
 import com.project.paperclip.data.model.ArchiveItem
 import com.project.paperclip.data.model.Folder
+import com.project.paperclip.data.model.FolderTree
+import com.project.paperclip.ui.components.folderMenuItemPadding
 import com.project.paperclip.data.model.ItemType
 import com.project.paperclip.data.model.Tag
 import com.project.paperclip.data.repository.ArchiveRepository
@@ -211,6 +213,7 @@ fun ShareSaveSheet(
 
     var folders by remember { mutableStateOf<List<Folder>>(emptyList()) }
     var selectedFolder by remember { mutableStateOf<Folder?>(null) }
+    val folderTree = remember(folders) { FolderTree(folders) }
     var folderExpanded by remember { mutableStateOf(false) }
 
     var tags by remember { mutableStateOf<List<Tag>>(emptyList()) }
@@ -329,7 +332,7 @@ fun ShareSaveSheet(
                     onExpandedChange = { folderExpanded = !folderExpanded }
                 ) {
                     OutlinedTextField(
-                        value = selectedFolder?.name ?: "Nessuna cartella",
+                        value = selectedFolder?.let { folderTree.pathLabel(it.id) } ?: "Nessuna cartella",
                         onValueChange = {},
                         readOnly = true,
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = folderExpanded) },
@@ -350,13 +353,14 @@ fun ShareSaveSheet(
                                 folderExpanded = false
                             }
                         )
-                        folders.forEach { folder ->
+                        folderTree.entries.forEach { (folder, depth) ->
                             DropdownMenuItem(
                                 text = { Text(folder.name) },
                                 onClick = {
                                     selectedFolder = folder
                                     folderExpanded = false
-                                }
+                                },
+                                contentPadding = folderMenuItemPadding(depth)
                             )
                         }
                     }

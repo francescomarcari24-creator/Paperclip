@@ -76,7 +76,7 @@ interface ArchiveDao {
         SELECT * FROM archive_items
         WHERE isArchived = 0 AND deletedAt IS NULL
         AND (:type IS NULL OR itemType = :type)
-        AND (:folderId IS NULL OR folderId = :folderId)
+        AND (:folderCount = 0 OR folderId IN (:folderIds))
         AND (
             :tagCount = 0 OR id IN (
                 SELECT itemId FROM item_tag_cross_ref
@@ -100,7 +100,8 @@ interface ArchiveDao {
     // photos (OCR) and saved articles
     fun getFilteredItemsFlow(
         type: ItemType?,
-        folderId: Long?,
+        folderIds: List<Long>,
+        folderCount: Int,
         query: String?,
         tagIds: List<Long>,
         tagCount: Int
@@ -117,6 +118,10 @@ interface ArchiveDao {
 
     @Query("UPDATE archive_items SET folderId = :folderId, updatedAt = :updatedAt WHERE id IN (:itemIds)")
     suspend fun setFolderForItems(itemIds: List<Long>, folderId: Long?, updatedAt: Long): Int
+
+    /** Moves every item of folder [fromId] into [toId] (null: no folder). */
+    @Query("UPDATE archive_items SET folderId = :toId, updatedAt = :updatedAt WHERE folderId = :fromId")
+    suspend fun moveFolderItems(fromId: Long, toId: Long?, updatedAt: Long): Int
 
     @Query("UPDATE archive_items SET isArchived = :archived, updatedAt = :updatedAt WHERE id IN (:itemIds)")
     suspend fun setArchivedForItems(itemIds: List<Long>, archived: Boolean, updatedAt: Long): Int

@@ -26,4 +26,8 @@ interface FolderDao {
 
     @Query("SELECT * FROM folders")
     suspend fun getAllFolders(): List<Folder>
+
+    /** Moves the subfolders of [parentId] into [newParentId] (null: top level). */
+    @Query("UPDATE folders SET parentId = :newParentId WHERE parentId = :parentId")
+    suspend fun reparentChildren(parentId: Long, newParentId: Long?): Int
 }

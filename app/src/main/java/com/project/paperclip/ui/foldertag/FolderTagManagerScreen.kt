@@ -50,6 +50,16 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.project.paperclip.data.model.Folder
+import com.project.paperclip.data.model.FolderTree
+import com.project.paperclip.ui.components.FOLDER_INDENT
+import com.project.paperclip.ui.components.folderMenuItemPadding
+import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.ui.text.style.TextOverflow
 import com.project.paperclip.data.model.Tag
 import com.project.paperclip.ui.components.TWO_PANE_MIN_WIDTH
 import com.project.paperclip.ui.viewmodel.MainViewModel
@@ -68,13 +78,21 @@ fun FolderTagManagerScreen(
     var newItemName by remember { mutableStateOf("") }
 
     var editingFolder by remember { mutableStateOf<Folder?>(null) }
+    var deletingFolder by remember { mutableStateOf<Folder?>(null) }
+    // Parent of the folder being created (NO_PARENT: top level); null while no dialog is open
+    var creatingFolderParent by remember { mutableStateOf<Long?>(null) }
     var editingTag by remember { mutableStateOf<Tag?>(null) }
     var editingName by remember { mutableStateOf("") }
+    val folderTree = remember(folders) { FolderTree(folders) }
 
     val openCreateDialog = { tab: Int ->
         selectedTab = tab
-        newItemName = ""
-        showCreateDialog = true
+        if (tab == 0) {
+            creatingFolderParent = NO_PARENT
+        } else {
+            newItemName = ""
+            showCreateDialog = true
+        }
     }
 
     // On tablets folders and tags sit side by side instead of behind tabs
@@ -102,18 +120,11 @@ fun FolderTagManagerScreen(
             }
         ) { innerPadding ->
             val folderList: @Composable (Modifier) -> Unit = { modifier ->
-                NamedItemList(
-                    items = folders,
-                    key = { it.id },
-                    name = { it.name },
-                    icon = Icons.Default.Folder,
-                    iconTint = MaterialTheme.colorScheme.primary,
-                    emptyText = "Nessuna cartella. Tocca '+' per crearne una.",
-                    onEdit = {
-                        editingFolder = it
-                        editingName = it.name
-                    },
-                    onDelete = { viewModel.deleteFolder(it) },
+                FolderTreeList(
+                    tree = folderTree,
+                    onAddSubfolder = { creatingFolderParent = it.id },
+                    onEdit = { editingFolder = it },
+                    onDelete = { deletingFolder = it },
                     modifier = modifier
                 )
             }
@@ -188,11 +199,65 @@ fun FolderTagManagerScreen(
                 }
             }
 
-            // Create New Dialog
+            creatingFolderParent?.let { parent ->
+                FolderDialog(
+                    title = "Nuova Cartella",
+                    confirmLabel = "Crea",
+                    initialName = "",
+                    initialParentId = parent.takeIf { it != NO_PARENT },
+                    tree = folderTree,
+                    excludedIds = emptySet(),
+                    onConfirm = { name, parentId ->
+                        viewModel.saveFolder(Folder(name = name, parentId = parentId))
+                        creatingFolderParent = null
+                    },
+                    onDismiss = { creatingFolderParent = null }
+                )
+            }
+
+            editingFolder?.let { folder ->
+                FolderDialog(
+                    title = "Modifica Cartella",
+                    confirmLabel = "Salva",
+                    initialName = folder.name,
+                    initialParentId = folder.parentId,
+                    tree = folderTree,
+                    // A folder can't go inside itself or one of its own subfolders
+                    excludedIds = folderTree.withDescendants(folder.id),
+                    onConfirm = { name, parentId ->
+                        viewModel.saveFolder(folder.copy(name = name, parentId = parentId))
+                        editingFolder = null
+                    },
+                    onDismiss = { editingFolder = null }
+                )
+            }
+
+            deletingFolder?.let { folder ->
+                val parentName = folder.parentId?.let { folderTree.pathLabel(it) }?.takeIf { it.isNotEmpty() }
+                AlertDialog(
+                    onDismissRequest = { deletingFolder = null },
+                    title = { Text("Elimina \"${folder.name}\"") },
+                    text = {
+                        Text(
+                            if (parentName != null) "Le sue sottocartelle e i suoi elementi passeranno in \"$parentName\"."
+                            else "Le sue sottocartelle diventeranno cartelle principali e i suoi elementi resteranno senza cartella."
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            viewModel.deleteFolder(folder)
+                            deletingFolder = null
+                        }) { Text("Elimina", color = MaterialTheme.colorScheme.error) }
+                    },
+                    dismissButton = { TextButton(onClick = { deletingFolder = null }) { Text("Annulla") } }
+                )
+            }
+
+            // New tag dialog
             if (showCreateDialog) {
                 AlertDialog(
                     onDismissRequest = { showCreateDialog = false },
-                    title = { Text(if (selectedTab == 0) "Nuova Cartella" else "Nuova Etichetta") },
+                    title = { Text("Nuova Etichetta") },
                     text = {
                         OutlinedTextField(
                             value = newItemName,
@@ -206,11 +271,7 @@ fun FolderTagManagerScreen(
                         TextButton(
                             onClick = {
                                 if (newItemName.isNotBlank()) {
-                                    if (selectedTab == 0) {
-                                        viewModel.saveFolder(Folder(name = newItemName.trim()))
-                                    } else {
-                                        viewModel.saveTag(Tag(name = newItemName.trim()))
-                                    }
+                                    viewModel.saveTag(Tag(name = newItemName.trim()))
                                     showCreateDialog = false
                                 }
                             }
@@ -220,40 +281,6 @@ fun FolderTagManagerScreen(
                     },
                     dismissButton = {
                         TextButton(onClick = { showCreateDialog = false }) {
-                            Text("Annulla")
-                        }
-                    }
-                )
-            }
-
-            // Edit Folder Dialog
-            if (editingFolder != null) {
-                AlertDialog(
-                    onDismissRequest = { editingFolder = null },
-                    title = { Text("Modifica Cartella") },
-                    text = {
-                        OutlinedTextField(
-                            value = editingName,
-                            onValueChange = { editingName = it },
-                            label = { Text("Nome cartella") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                if (editingName.isNotBlank()) {
-                                    viewModel.saveFolder(editingFolder!!.copy(name = editingName.trim()))
-                                    editingFolder = null
-                                }
-                            }
-                        ) {
-                            Text("Salva")
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { editingFolder = null }) {
                             Text("Annulla")
                         }
                     }
@@ -348,7 +375,7 @@ private fun <T> NamedItemList(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(12.dp),
+                        .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -372,4 +399,148 @@ private fun <T> NamedItemList(
             }
         }
     }
+}
+
+/** [FolderTagManagerScreen]'s marker for "create a top-level folder" (folder ids start at 1). */
+private const val NO_PARENT = -1L
+
+/** The folders as a tree: subfolders indented under their parent, each with its actions. */
+@Composable
+private fun FolderTreeList(
+    tree: FolderTree,
+    onAddSubfolder: (Folder) -> Unit,
+    onEdit: (Folder) -> Unit,
+    onDelete: (Folder) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (tree.entries.isEmpty()) {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            Text("Nessuna cartella. Tocca '+' per crearne una.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
+    LazyColumn(modifier = modifier.padding(horizontal = 16.dp)) {
+        items(tree.entries, key = { it.folder.id }) { (folder, depth) ->
+            Card(
+                onClick = { onEdit(folder) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = FOLDER_INDENT * depth, top = 4.dp, bottom = 4.dp)
+                    .animateItem(),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (depth == 0) Icons.Default.Folder else Icons.Outlined.Folder,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = folder.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = { onAddSubfolder(folder) }) {
+                        Icon(Icons.Default.CreateNewFolder, contentDescription = "Nuova sottocartella", tint = MaterialTheme.colorScheme.primary)
+                    }
+                    IconButton(onClick = { onEdit(folder) }) {
+                        Icon(Icons.Default.Edit, contentDescription = "Modifica", tint = MaterialTheme.colorScheme.primary)
+                    }
+                    IconButton(onClick = { onDelete(folder) }) {
+                        Icon(Icons.Default.Delete, contentDescription = "Elimina", tint = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Name of a folder and the folder it sits in, for creating or editing one. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FolderDialog(
+    title: String,
+    confirmLabel: String,
+    initialName: String,
+    initialParentId: Long?,
+    tree: FolderTree,
+    /** Folders that can't be the parent: the one being edited and its subfolders. */
+    excludedIds: Set<Long>,
+    onConfirm: (name: String, parentId: Long?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var name by remember { mutableStateOf(initialName) }
+    var parentId by remember { mutableStateOf(initialParentId?.takeIf { it !in excludedIds }) }
+    var parentExpanded by remember { mutableStateOf(false) }
+    val choices = tree.entries.filter { it.folder.id !in excludedIds }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Nome cartella") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                ExposedDropdownMenuBox(
+                    expanded = parentExpanded,
+                    onExpandedChange = { parentExpanded = !parentExpanded }
+                ) {
+                    OutlinedTextField(
+                        value = parentId?.let { tree.pathLabel(it) } ?: "Nessuna (cartella principale)",
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Dentro a") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = parentExpanded) },
+                        modifier = Modifier
+                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(
+                        expanded = parentExpanded,
+                        onDismissRequest = { parentExpanded = false },
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Nessuna (cartella principale)") },
+                            onClick = {
+                                parentId = null
+                                parentExpanded = false
+                            }
+                        )
+                        choices.forEach { (folder, depth) ->
+                            DropdownMenuItem(
+                                text = { Text(folder.name) },
+                                onClick = {
+                                    parentId = folder.id
+                                    parentExpanded = false
+                                },
+                                contentPadding = folderMenuItemPadding(depth)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(name.trim(), parentId) },
+                enabled = name.isNotBlank()
+            ) { Text(confirmLabel) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annulla") } }
+    )
 }

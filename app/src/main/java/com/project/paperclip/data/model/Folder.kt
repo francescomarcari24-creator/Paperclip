@@ -9,5 +9,10 @@ data class Folder(
     val id: Long = 0,
     val name: String,
     val colorHex: String = "#6200EE",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    /**
+     * Folder this one is inside; null: top level. No foreign key on purpose: backups and P2P
+     * sync insert folders in any order, and a missing parent just makes it top level (FolderTree).
+     */
+    val parentId: Long? = null
 )

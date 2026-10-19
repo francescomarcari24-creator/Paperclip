@@ -11,6 +11,7 @@ import com.project.paperclip.data.local.UiPreferences
 import com.project.paperclip.data.model.ArchiveItem
 import com.project.paperclip.data.model.ArchiveItemWithDetails
 import com.project.paperclip.data.model.Folder
+import com.project.paperclip.data.model.FolderTree
 import com.project.paperclip.data.model.PdfHighlight
 import com.project.paperclip.data.model.ItemType
 import com.project.paperclip.data.model.Tag
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -84,12 +86,18 @@ class MainViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val items: StateFlow<List<ArchiveItemWithDetails>> =
-        combine(selectedType, selectedFolderId, searchQuery, selectedTagIds, tags) { type, folderId, query, tagIds, allTags ->
+        combine(selectedType, selectedFolderId, searchQuery, selectedTagIds, combine(tags, folders) { t, f -> t to f }) { type, folderId, query, tagIds, (allTags, allFolders) ->
             // Ignore selected tags that have since been deleted
             val existingTagIds = allTags.map { it.id }.toSet()
-            FeedFilter(type, folderId, query, tagIds.filterTo(mutableSetOf()) { it in existingTagIds })
+            // A folder shows what is in its subfolders too; a deleted one no longer filters
+            val folderIds = folderId
+                ?.takeIf { id -> allFolders.any { it.id == id } }
+                ?.let { FolderTree(allFolders).withDescendants(it) }
+                .orEmpty()
+            FeedFilter(type, folderIds, query, tagIds.filterTo(mutableSetOf()) { it in existingTagIds })
         }
-            .flatMapLatest { f -> repository.getFilteredItemsFlow(f.type, f.folderId, f.query, f.tagIds) }
+            .distinctUntilChanged()
+            .flatMapLatest { f -> repository.getFilteredItemsFlow(f.type, f.folderIds, f.query, f.tagIds) }
             .combine(combine(pinnedOnly, unreadOnly, sortOrder) { pinned, unread, order -> Triple(pinned, unread, order) }) { list, (onlyPinned, onlyUnread, order) ->
                 list.filter { (!onlyPinned || it.item.isPinned) && (!onlyUnread || it.item.isUnread) }
                     .sortedWith(compareByDescending<ArchiveItemWithDetails> { it.item.isPinned }.then(order.comparator()))
@@ -277,7 +285,7 @@ class MainViewModel(
 
     private data class FeedFilter(
         val type: ItemType?,
-        val folderId: Long?,
+        val folderIds: Set<Long>,
         val query: String,
         val tagIds: Set<Long>
     )

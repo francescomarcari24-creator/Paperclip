@@ -76,6 +76,7 @@ import coil.decode.VideoFrameDecoder
 import coil.request.ImageRequest
 import com.project.paperclip.data.local.Converters
 import com.project.paperclip.data.model.ArchiveItemWithDetails
+import com.project.paperclip.data.model.FolderTree
 import com.project.paperclip.data.model.ItemType
 import com.project.paperclip.data.repository.ArchiveRepository
 import com.project.paperclip.ui.video.InAppVideoViewerScreen
@@ -152,6 +153,12 @@ fun ItemDetailScreen(
     var pdfViewerPage by remember { mutableIntStateOf(0) }
 
     val currentItem = itemWithDetails?.item
+
+    // "Lavoro › Progetti": the folder's place in the tree
+    val folders by mainViewModel.folders.collectAsState()
+    val folderPath = remember(folders, currentItem?.folderId) {
+        currentItem?.folderId?.let { FolderTree(folders).pathLabel(it) }?.takeIf { it.isNotEmpty() }
+    }
 
     fun openPdf(page: Int) {
         pdfViewerPage = page
@@ -490,7 +497,7 @@ fun ItemDetailScreen(
                                 .fillMaxHeight()
                                 .verticalScroll(rememberScrollState())
                         ) {
-                            DetailHeader(details)
+                            DetailHeader(details, folderPath)
                             Spacer(modifier = Modifier.height(16.dp))
                             DetailTitle(item, showDescription = item.itemType != ItemType.NOTE)
                             ReadStateChip(item, onToggle = { mainViewModel.setRead(item, item.isUnread) })
@@ -520,7 +527,7 @@ fun ItemDetailScreen(
                             .readableWidth()
                             .padding(16.dp)
                     ) {
-                        DetailHeader(details)
+                        DetailHeader(details, folderPath)
 
                         Spacer(modifier = Modifier.height(16.dp))
 
@@ -742,7 +749,7 @@ private fun shareItemContent(context: android.content.Context, details: ArchiveI
 }
 
 @Composable
-private fun DetailHeader(details: ArchiveItemWithDetails) {
+private fun DetailHeader(details: ArchiveItemWithDetails, folderPath: String?) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -765,7 +772,7 @@ private fun DetailHeader(details: ArchiveItemWithDetails) {
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = details.folder.name,
+                        text = folderPath ?: details.folder.name,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSecondaryContainer
                     )

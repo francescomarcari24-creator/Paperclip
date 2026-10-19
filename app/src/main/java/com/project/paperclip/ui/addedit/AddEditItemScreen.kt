@@ -107,6 +107,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.project.paperclip.data.model.ChecklistItem
 import com.project.paperclip.data.model.Folder
+import com.project.paperclip.data.model.FolderTree
+import com.project.paperclip.ui.components.folderMenuItemPadding
 import com.project.paperclip.data.model.ItemType
 import com.project.paperclip.data.model.Tag
 import com.project.paperclip.ui.audio.AudioRecordingScreen
@@ -153,6 +155,7 @@ fun AddEditItemScreen(
     val selectedFolderId by viewModel.selectedFolderId.collectAsState()
     val selectedTagIds by viewModel.selectedTagIds.collectAsState()
     val checklistItems by viewModel.checklistItems.collectAsState()
+    val folderTree = remember(folders) { FolderTree(folders) }
     val isLoading by viewModel.isLoading.collectAsState()
     val isSaving by viewModel.isSaving.collectAsState()
     val duplicateLink by viewModel.duplicateLink.collectAsState()
@@ -908,7 +911,8 @@ fun AddEditItemScreen(
             ) {
                 val selectedFolder = folders.find { it.id == selectedFolderId }
                 OutlinedTextField(
-                    value = selectedFolder?.name ?: "Nessuna cartella",
+                    // The whole path: two subfolders can share a name
+                    value = selectedFolder?.let { folderTree.pathLabel(it.id) } ?: "Nessuna cartella",
                     onValueChange = {},
                     readOnly = true,
                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = folderExpanded) },
@@ -929,13 +933,14 @@ fun AddEditItemScreen(
                             folderExpanded = false
                         }
                     )
-                    folders.forEach { folder ->
+                    folderTree.entries.forEach { (folder, depth) ->
                         DropdownMenuItem(
                             text = { Text(folder.name) },
                             onClick = {
                                 viewModel.selectedFolderId.value = folder.id
                                 folderExpanded = false
-                            }
+                            },
+                            contentPadding = folderMenuItemPadding(depth)
                         )
                     }
                 }

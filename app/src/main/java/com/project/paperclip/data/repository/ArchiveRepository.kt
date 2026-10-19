@@ -20,14 +20,15 @@ class ArchiveRepository(
     private val tagDao = database.tagDao()
     private val contentDao = database.itemContentDao()
 
+    /** [folderIds]: items in any of them (a folder and its subfolders); empty: any folder. */
     fun getFilteredItemsFlow(
         type: ItemType? = null,
-        folderId: Long? = null,
+        folderIds: Set<Long> = emptySet(),
         query: String? = null,
         tagIds: Set<Long> = emptySet()
     ): Flow<List<ArchiveItemWithDetails>> {
         // Items must carry every selected tag
-        return archiveDao.getFilteredItemsFlow(type, folderId, query, tagIds.toList(), tagIds.size)
+        return archiveDao.getFilteredItemsFlow(type, folderIds.toList(), folderIds.size, query, tagIds.toList(), tagIds.size)
     }
 
     fun getArchivedItemsFlow(): Flow<List<ArchiveItemWithDetails>> {
@@ -146,7 +147,14 @@ class ArchiveRepository(
         }
     }
 
-    suspend fun deleteFolder(folder: Folder) = folderDao.deleteFolder(folder)
+    /** Deletes the folder: its subfolders and items move up into its parent (or out of any folder). */
+    suspend fun deleteFolder(folder: Folder) {
+        database.withTransaction {
+            folderDao.reparentChildren(folder.id, folder.parentId)
+            archiveDao.moveFolderItems(folder.id, folder.parentId, System.currentTimeMillis())
+            folderDao.deleteFolder(folder)
+        }
+    }
 
     // Tag operations
     fun getAllTagsFlow(): Flow<List<Tag>> = tagDao.getAllTagsFlow()

@@ -50,6 +50,9 @@ import androidx.compose.ui.unit.dp
 import com.project.paperclip.data.model.ArchiveItem
 import com.project.paperclip.data.model.ArchiveItemWithDetails
 import com.project.paperclip.data.model.Folder
+import com.project.paperclip.data.model.FolderTree
+import com.project.paperclip.ui.components.FOLDER_INDENT
+import androidx.compose.ui.unit.Dp
 import com.project.paperclip.data.model.Tag
 
 /** Picks the folder the selected items move to; "Nessuna cartella" takes them out of any folder. */
@@ -78,8 +81,13 @@ fun MoveToFolderDialog(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                     )
                 }
-                folders.forEach { folder ->
-                    DialogRow(icon = Icons.Outlined.Folder, label = folder.name, onClick = { onSelect(folder) })
+                FolderTree(folders).entries.forEach { (folder, depth) ->
+                    DialogRow(
+                        icon = Icons.Outlined.Folder,
+                        label = folder.name,
+                        onClick = { onSelect(folder) },
+                        indent = FOLDER_INDENT * depth
+                    )
                 }
             }
         },
@@ -170,13 +178,13 @@ fun BulkTagDialog(
 }
 
 @Composable
-private fun DialogRow(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun DialogRow(icon: ImageVector, label: String, onClick: () -> Unit, indent: Dp = 0.dp) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 14.dp),
+            .padding(start = 12.dp + indent, end = 12.dp, top = 14.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
