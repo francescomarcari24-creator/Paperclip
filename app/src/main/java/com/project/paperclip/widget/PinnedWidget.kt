@@ -207,7 +207,7 @@ private suspend fun loadThumbnail(context: Context, item: ArchiveItem): Bitmap? 
     return result.drawable.toBitmap()
 }
 
-private fun typeIcon(type: ItemType): Int = when (type) {
+internal fun widgetTypeIcon(type: ItemType): Int = when (type) {
     ItemType.NOTE -> R.drawable.ic_widget_note
     ItemType.CHECKLIST -> R.drawable.ic_widget_checklist
     ItemType.PHOTO -> R.drawable.ic_widget_photo
@@ -324,7 +324,7 @@ private fun PinnedRowView(context: Context, row: PinnedRow) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Image(
-                provider = ImageProvider(typeIcon(row.type)),
+                provider = ImageProvider(widgetTypeIcon(row.type)),
                 contentDescription = null,
                 colorFilter = ColorFilter.tint(colors.primary),
                 modifier = GlanceModifier.size(20.dp)

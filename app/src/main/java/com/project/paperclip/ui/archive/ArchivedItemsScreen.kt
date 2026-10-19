@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import com.project.paperclip.ui.components.AppTopBar
+import com.project.paperclip.linkcheck.LinkChecker
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -89,6 +90,8 @@ fun ArchivedItemsScreen(
     var showTagDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    // Links found broken by the weekly check (LinkChecker), by item id
+    val brokenLinks by remember { LinkChecker.brokenFlow(context.applicationContext) }.collectAsState(initial = emptyMap())
     BackHandler(enabled = selectionMode) { viewModel.clearSelection() }
 
     Scaffold(
@@ -184,6 +187,7 @@ fun ArchivedItemsScreen(
                             onEditItem = { onEditItemClick(itemId) },
                             onToggleRead = { viewModel.setRead(itemWithDetails.item, itemWithDetails.item.isUnread) },
                             onOpened = { viewModel.markOpened(itemWithDetails.item) },
+                            linkBroken = brokenLinks[itemWithDetails.item.id].let { it != null && it == itemWithDetails.item.contentUrl },
                             onChecklistToggle = { checklistItemId, isChecked ->
                                 viewModel.updateChecklistItem(itemWithDetails, checklistItemId, isChecked)
                             },

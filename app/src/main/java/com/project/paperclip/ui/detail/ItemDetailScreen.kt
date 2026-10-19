@@ -123,6 +123,8 @@ import androidx.compose.ui.text.AnnotatedString
 import com.project.paperclip.content.ContentIndexer
 import com.project.paperclip.ui.reader.OfflineReaderScreen
 import com.project.paperclip.security.PrivateItems
+import com.project.paperclip.linkcheck.LinkChecker
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.runtime.LaunchedEffect
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.material.icons.filled.Lock
@@ -162,6 +164,8 @@ fun ItemDetailScreen(
 
     // "Lavoro › Progetti": the folder's place in the tree
     val folders by mainViewModel.folders.collectAsState()
+    // Links found broken by the weekly check, by item id
+    val brokenLinks by remember { LinkChecker.brokenFlow(context.applicationContext) }.collectAsState(initial = emptyMap())
     val folderPath = remember(folders, currentItem?.folderId) {
         currentItem?.folderId?.let { FolderTree(folders).pathLabel(it) }?.takeIf { it.isNotEmpty() }
     }
@@ -527,7 +531,8 @@ fun ItemDetailScreen(
                                     url = item.contentUrl,
                                     onOpenInApp = ::openInApp,
                                     onOpenOffline = if (offlineArticle != null) ({ openOffline() }) else null,
-                                    onOpenedExternally = { mainViewModel.markOpened(item) }
+                                    onOpenedExternally = { mainViewModel.markOpened(item) },
+                                    broken = brokenLinks[item.id] == item.contentUrl
                                 )
                                 if (offlineArticle != null) ArticleHighlightList(item, onOpen = { openOffline(it) })
                             }
@@ -605,7 +610,8 @@ fun ItemDetailScreen(
                                     url = item.contentUrl,
                                     onOpenInApp = ::openInApp,
                                     onOpenOffline = if (offlineArticle != null) ({ openOffline() }) else null,
-                                    onOpenedExternally = { mainViewModel.markOpened(item) }
+                                    onOpenedExternally = { mainViewModel.markOpened(item) },
+                                    broken = brokenLinks[item.id] == item.contentUrl
                                 )
                                 if (offlineArticle != null) ArticleHighlightList(item, onOpen = { openOffline(it) })
                             }
@@ -1138,10 +1144,46 @@ private fun LinkActions(
     url: String?,
     onOpenInApp: () -> Unit,
     onOpenOffline: (() -> Unit)?,
-    onOpenedExternally: () -> Unit
+    onOpenedExternally: () -> Unit,
+    /** Found not working by the weekly check (LinkChecker). */
+    broken: Boolean = false
 ) {
     if (url.isNullOrBlank()) return
     val context = LocalContext.current
+    if (broken) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.errorContainer,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.LinkOff, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        "Questo link non funziona più",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    if (onOpenOffline != null) "La pagina non risponde: leggi la copia offline salvata, o cerca una copia su Internet Archive."
+                    else "La pagina non risponde. Internet Archive potrebbe averne conservato una copia.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+                TextButton(onClick = {
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, LinkChecker.waybackUrl(url).toUri()))
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "Impossibile aprire il browser", Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text("Cerca su Internet Archive") }
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+    }
     Button(
         onClick = onOpenInApp,
         modifier = Modifier.fillMaxWidth(),

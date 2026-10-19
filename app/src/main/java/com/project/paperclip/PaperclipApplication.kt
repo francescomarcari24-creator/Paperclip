@@ -5,6 +5,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import androidx.core.content.ContextCompat
 import com.project.paperclip.content.ContentIndexer
+import com.project.paperclip.linkcheck.LinkChecker
+import com.project.paperclip.rules.AutoRules
+import com.project.paperclip.feeds.RssFeeds
+import kotlinx.coroutines.launch
 import com.project.paperclip.wear.WatchNotifier
 import com.project.paperclip.security.WidgetRelockReceiver
 import com.project.paperclip.widget.PaperclipWidgets
@@ -25,6 +29,12 @@ class PaperclipApplication : Application() {
         ContentIndexer.observeChanges(this, appScope)
         // Refreshes the watch face complications right after a change
         WatchNotifier.observeChanges(this, appScope)
+        // Weekly check for saved links that no longer work
+        LinkChecker.schedule(this)
+        // Automatic rules: new items moved to a folder or tagged
+        AutoRules.observeChanges(this, appScope)
+        // RSS subscriptions: keeps their periodic check in line with the settings
+        appScope.launch { RssFeeds.reschedule(this@PaperclipApplication) }
         // An unlocked widget locks again with the screen. Only while this process lives: the
         // unlock's time limit covers the rest (WidgetUnlock)
         ContextCompat.registerReceiver(

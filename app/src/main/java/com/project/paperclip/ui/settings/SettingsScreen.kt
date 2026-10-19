@@ -15,6 +15,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BorderColor
+import androidx.compose.material.icons.filled.Rule
+import androidx.compose.material.icons.filled.RssFeed
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.project.paperclip.resurface.ResurfaceSettings
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -77,6 +79,8 @@ fun SettingsScreen(
     onOpenP2PSyncClick: () -> Unit,
     onOpenTrashClick: () -> Unit,
     onOpenHighlightsClick: () -> Unit,
+    onOpenRulesClick: () -> Unit,
+    onOpenRssClick: () -> Unit,
     resurfaceSettings: ResurfaceSettings,
     onResurfaceSettingsChange: (ResurfaceSettings) -> Unit
 ) {
@@ -302,7 +306,29 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            SettingsLinkCard(
+                icon = Icons.Default.RssFeed,
+                title = "Feed RSS",
+                text = "Segui siti e newsletter: i nuovi articoli arrivano da soli tra i Da leggere.",
+                onClick = onOpenRssClick
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            SettingsLinkCard(
+                icon = Icons.Default.Rule,
+                title = "Regole automatiche",
+                text = "Sposta in una cartella o etichetta i nuovi elementi che corrispondono, per esempio i link di un sito.",
+                onClick = onOpenRulesClick
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
             ResurfaceSettingsCard(resurfaceSettings, onResurfaceSettingsChange)
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            LinkCheckCard()
 
             Spacer(modifier = Modifier.height(12.dp))
 

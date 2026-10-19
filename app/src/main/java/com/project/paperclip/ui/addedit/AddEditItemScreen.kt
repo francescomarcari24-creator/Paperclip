@@ -180,6 +180,7 @@ fun AddEditItemScreen(
     var showPdfViewer by remember { mutableStateOf(false) }
     // Saveable: the strokes live in the ViewModel, so a rotation shouldn't close the editor
     var showDrawingScreen by rememberSaveable { mutableStateOf(false) }
+    var showPhotoDrawing by rememberSaveable { mutableStateOf(false) }
     var autoDrawHandled by rememberSaveable { mutableStateOf(false) }
     // The dedicated "scan text" entry opens the scanner once, not on every return to this screen
     var autoToolHandled by rememberSaveable { mutableStateOf(false) }
@@ -206,6 +207,24 @@ fun AddEditItemScreen(
             autoDrawHandled = true
             showDrawingScreen = true
         }
+    }
+
+    if (showPhotoDrawing && !contentUrl.isNullOrEmpty()) {
+        DrawingScreen(
+            state = viewModel.drawingState,
+            fileStorageManager = fileStorageManager,
+            existingDrawingPath = null,
+            photoPath = contentUrl,
+            onDrawingSaved = { path ->
+                viewModel.onPhotoDrawn(path)
+                showPhotoDrawing = false
+            },
+            onCancelClick = {
+                viewModel.drawingState.reset()
+                showPhotoDrawing = false
+            }
+        )
+        return
     }
 
     if (showDrawingScreen) {
@@ -512,11 +531,19 @@ fun AddEditItemScreen(
                                 contentScale = ContentScale.Crop
                             )
                             Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "✓ Immagine allegata all'archivio",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "✓ Immagine allegata all'archivio",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = { showPhotoDrawing = true }) {
+                                    Icon(Icons.Default.Brush, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Disegna sulla foto")
+                                }
+                            }
                         }
                     }
                 }

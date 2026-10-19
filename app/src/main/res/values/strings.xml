@@ -8,5 +8,7 @@
     <string name="shortcut_checklist">Nuova checklist</string>
     <string name="shortcut_photo">Scatta foto</string>
     <string name="shortcut_scan">Scansiona documento</string>
+    <string name="widget_focus_description">Una checklist da spuntare o una cartella, sulla schermata home</string>
+    <string name="widget_focus_label">Paperclip · Elenco</string>
     <string name="tile_quick_add">Paperclip</string>
 </resources>

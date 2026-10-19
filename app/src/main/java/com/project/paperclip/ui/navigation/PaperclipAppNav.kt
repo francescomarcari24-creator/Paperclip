@@ -39,6 +39,8 @@ import com.project.paperclip.ui.settings.SettingsScreen
 import com.project.paperclip.ui.sync.P2PSyncScreen
 import com.project.paperclip.ui.trash.TrashScreen
 import com.project.paperclip.ui.highlights.HighlightsScreen
+import com.project.paperclip.ui.rules.RulesScreen
+import com.project.paperclip.ui.feeds.RssFeedsScreen
 import com.project.paperclip.ui.MainActivity
 import com.project.paperclip.ui.viewmodel.AddEditViewModel
 import com.project.paperclip.ui.viewmodel.MainViewModel
@@ -58,6 +60,8 @@ object Destinations {
     const val P2P_SYNC = "p2p_sync"
     const val TRASH = "trash"
     const val HIGHLIGHTS = "highlights"
+    const val RULES = "rules"
+    const val RSS = "rss"
 
     fun detailRoute(itemId: Long) = "detail/$itemId"
     /** [capture]: a new photo or audio item opens straight on the in-app camera or recorder. */
@@ -341,9 +345,19 @@ fun PaperclipAppNav(
                 },
                 onOpenTrashClick = { navController.navigate(Destinations.TRASH) },
                 onOpenHighlightsClick = { navController.navigate(Destinations.HIGHLIGHTS) },
+                onOpenRulesClick = { navController.navigate(Destinations.RULES) },
+                onOpenRssClick = { navController.navigate(Destinations.RSS) },
                 resurfaceSettings = resurfaceSettings,
                 onResurfaceSettingsChange = mainViewModel::setResurfaceSettings
             )
+        }
+
+        composable(Destinations.RSS) {
+            RssFeedsScreen(onBackClick = { navController.popBackStack() })
+        }
+
+        composable(Destinations.RULES) {
+            RulesScreen(folders = folders, tags = tags, onBackClick = { navController.popBackStack() })
         }
 
         composable(Destinations.HIGHLIGHTS) {

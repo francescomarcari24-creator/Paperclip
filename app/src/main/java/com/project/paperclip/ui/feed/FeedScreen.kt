@@ -35,6 +35,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -83,6 +89,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Text
 import com.project.paperclip.ui.components.AppTopBar
+import com.project.paperclip.linkcheck.LinkChecker
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -199,9 +206,23 @@ fun FeedScreen(
     var showTagDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    // Links found broken by the weekly check (LinkChecker), by item id
+    val brokenLinks by remember { LinkChecker.brokenFlow(context.applicationContext) }.collectAsState(initial = emptyMap())
+    val snackbarHostState = remember { SnackbarHostState() }
+    val snackbarScope = rememberCoroutineScope()
     BackHandler(enabled = selectionMode) { viewModel.clearSelection() }
 
+    /** Shown after a swipe: the action is already done, "Annulla" reverts it. */
+    fun offerUndo(message: String, undo: () -> Unit) {
+        snackbarScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(message, actionLabel = "Annulla", duration = SnackbarDuration.Short)
+            if (result == SnackbarResult.ActionPerformed) undo()
+        }
+    }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             if (selectionMode) {
                 SelectionTopBar(
@@ -417,6 +438,17 @@ fun FeedScreen(
                                 )
                             ) {
                                 val itemId = itemWithDetails.item.id
+                                SwipeableCard(
+                                    enabled = !selectionMode,
+                                    onTrash = {
+                                        viewModel.deleteItem(itemWithDetails)
+                                        offerUndo("Spostato nel cestino") { viewModel.restoreItems(listOf(itemWithDetails.item)) }
+                                    },
+                                    onArchive = {
+                                        viewModel.setArchived(itemWithDetails.item, archived = true)
+                                        offerUndo("Archiviato") { viewModel.setArchived(itemWithDetails.item, archived = false) }
+                                    }
+                                ) {
                                 FeedCard(
                                     itemWithDetails = itemWithDetails,
                                     audioPlayerManager = audioPlayerManager,
@@ -435,6 +467,7 @@ fun FeedScreen(
                                     onEditItem = { onEditItemClick(itemId) },
                                     onToggleRead = { viewModel.setRead(itemWithDetails.item, itemWithDetails.item.isUnread) },
                                     onOpened = { viewModel.markOpened(itemWithDetails.item) },
+                                    linkBroken = brokenLinks[itemWithDetails.item.id].let { it != null && it == itemWithDetails.item.contentUrl },
                                     onChecklistToggle = { checklistItemId, isChecked ->
                                         viewModel.updateChecklistItem(itemWithDetails, checklistItemId, isChecked)
                                     },
@@ -442,6 +475,7 @@ fun FeedScreen(
                                         activeVideoUrl = Pair(url, title)
                                     }
                                 )
+                                }
                             }
                         }
                     }

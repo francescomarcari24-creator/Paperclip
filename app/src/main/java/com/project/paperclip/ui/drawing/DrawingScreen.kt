@@ -2,6 +2,8 @@ package com.project.paperclip.ui.drawing
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
+import com.project.paperclip.util.TextScanner
 import android.graphics.Paint
 import android.graphics.Rect
 import android.widget.Toast
@@ -136,8 +138,14 @@ fun DrawingScreen(
     fileStorageManager: FileStorageManager,
     existingDrawingPath: String?,
     onDrawingSaved: (String) -> Unit,
-    onCancelClick: () -> Unit
+    onCancelClick: () -> Unit,
+    /**
+     * A photo to draw on instead of a blank sheet: the canvas takes its proportions, the eraser
+     * is left out (it would paint white over the picture) and the result is a new JPEG.
+     */
+    photoPath: String? = null
 ) {
+    val onPhoto = photoPath != null
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -152,8 +160,13 @@ fun DrawingScreen(
     var isSaving by remember { mutableStateOf(false) }
 
     var baseImage by remember { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(existingDrawingPath) {
-        baseImage = existingDrawingPath?.let { path ->
+    LaunchedEffect(existingDrawingPath, photoPath) {
+        baseImage = if (photoPath != null) {
+            // Upright (EXIF) and no larger than the exported photo
+            FileStorageManager.resolveMediaFile(context, photoPath)
+                ?.let { TextScanner.loadBitmap(context, Uri.fromFile(it), PHOTO_MAX_SIDE_PX) }
+                ?.asImageBitmap()
+        } else existingDrawingPath?.let { path ->
             withContext(Dispatchers.IO) {
                 FileStorageManager.resolveMediaFile(context, path)
                     ?.let { BitmapFactory.decodeFile(it.absolutePath) }
@@ -161,6 +174,8 @@ fun DrawingScreen(
             }
         }
     }
+    // Height over width of the canvas: square for a drawing, the photo's own for a photo
+    val heightRatio = baseImage?.takeIf { onPhoto }?.let { it.height.toFloat() / it.width } ?: 1f
 
     val hasChanges = strokes.isNotEmpty() || baseCleared
     val strokeColor = if (isEraser) CANVAS_COLOR else PALETTE[colorIndex].toArgb()
@@ -187,9 +202,10 @@ fun DrawingScreen(
             onClick = {
                 strokes.clear()
                 redoStack.clear()
-                baseCleared = true
+                // The photo itself stays: only the strokes go
+                if (!onPhoto) baseCleared = true
             },
-            enabled = strokes.isNotEmpty() || (baseImage != null && !baseCleared)
+            enabled = strokes.isNotEmpty() || (!onPhoto && baseImage != null && !baseCleared)
         ) {
             Icon(Icons.Default.Delete, contentDescription = "Cancella tutto")
         }
@@ -208,8 +224,10 @@ fun DrawingScreen(
         }
     }
     val brushTools: @Composable () -> Unit = {
-        ToolButton(selected = isEraser, onClick = { isEraser = true }) {
-            Icon(Icons.Default.CleaningServices, contentDescription = "Gomma")
+        if (!onPhoto) {
+            ToolButton(selected = isEraser, onClick = { isEraser = true }) {
+                Icon(Icons.Default.CleaningServices, contentDescription = "Gomma")
+            }
         }
         BRUSH_SIZES.forEachIndexed { index, _ ->
             ToolButton(selected = index == sizeIndex, onClick = { sizeIndex = index }) {
@@ -229,7 +247,7 @@ fun DrawingScreen(
         Scaffold(
             topBar = {
                 AppTopBar(
-                    title = { Text("Disegno") },
+                    title = { Text(if (onPhoto) "Disegna sulla foto" else "Disegno") },
                     navigationIcon = {
                         IconButton(onClick = requestClose) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Indietro")
@@ -242,7 +260,10 @@ fun DrawingScreen(
                                 isSaving = true
                                 scope.launch {
                                     val path = withContext(Dispatchers.IO) {
-                                        exportDrawing(
+                                        val base = baseImage
+                                        if (onPhoto && base != null) {
+                                            exportPhoto(fileStorageManager, base, strokes.toList())
+                                        } else exportDrawing(
                                             fileStorageManager = fileStorageManager,
                                             base = baseImage?.takeIf { !baseCleared },
                                             strokes = strokes.toList()
@@ -282,16 +303,17 @@ fun DrawingScreen(
                 ) {
                     Canvas(
                         modifier = Modifier
-                            .aspectRatio(1f, matchHeightConstraintsFirst = true)
+                            .aspectRatio(1f / heightRatio, matchHeightConstraintsFirst = heightRatio >= 1f)
                             .clip(RoundedCornerShape(16.dp))
                             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
                             .background(Color(CANVAS_COLOR))
                             .clipToBounds()
                             .pointerInput(strokeColor, strokeWidth) {
                                 val side = size.width.toFloat()
+                                // Both axes as fractions of the width: the same unit for strokes
                                 fun normalize(offset: Offset) = Offset(
                                     (offset.x / side).coerceIn(0f, 1f),
-                                    (offset.y / side).coerceIn(0f, 1f)
+                                    (offset.y / side).coerceIn(0f, heightRatio)
                                 )
                                 awaitEachGesture {
                                     val down = awaitFirstDown()
@@ -318,7 +340,7 @@ fun DrawingScreen(
                                 image = image,
                                 srcOffset = IntOffset.Zero,
                                 srcSize = IntSize(image.width, image.height),
-                                dstSize = IntSize(side.toInt(), side.toInt())
+                                dstSize = IntSize(side.toInt(), size.height.toInt())
                             )
                         }
                         strokes.forEach { drawStroke(it, side) }
@@ -471,6 +493,52 @@ private fun exportDrawing(
         }
         val file = fileStorageManager.createDrawingOutputFile()
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        file.absolutePath
+    } catch (e: Exception) {
+        e.printStackTrace()
+        null
+    } finally {
+        bitmap.recycle()
+    }
+}
+
+/** Longest side of a photo drawn on: the photo is loaded and saved at most this large. */
+private const val PHOTO_MAX_SIDE_PX = 2560
+private const val PHOTO_JPEG_QUALITY = 92
+
+/**
+ * The photo with the strokes on it, as a new JPEG in the media folder; returns its path, or null
+ * on failure. Strokes are in fractions of the width on both axes, as on screen.
+ */
+private fun exportPhoto(fileStorageManager: FileStorageManager, base: ImageBitmap, strokes: List<DrawStroke>): String? {
+    val source = base.asAndroidBitmap()
+    val bitmap = source.copy(Bitmap.Config.ARGB_8888, true) ?: return null
+    return try {
+        val canvas = android.graphics.Canvas(bitmap)
+        val side = bitmap.width.toFloat()
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        strokes.forEach { stroke ->
+            paint.color = stroke.color
+            paint.strokeWidth = stroke.width * side
+            if (stroke.points.size == 1) {
+                val p = stroke.points[0]
+                paint.style = Paint.Style.FILL
+                canvas.drawCircle(p.x * side, p.y * side, paint.strokeWidth / 2, paint)
+                paint.style = Paint.Style.STROKE
+            } else {
+                val path = android.graphics.Path()
+                stroke.points.forEachIndexed { i, p ->
+                    if (i == 0) path.moveTo(p.x * side, p.y * side) else path.lineTo(p.x * side, p.y * side)
+                }
+                canvas.drawPath(path, paint)
+            }
+        }
+        val file = fileStorageManager.createPhotoOutputFile()
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, PHOTO_JPEG_QUALITY, it) }
         file.absolutePath
     } catch (e: Exception) {
         e.printStackTrace()

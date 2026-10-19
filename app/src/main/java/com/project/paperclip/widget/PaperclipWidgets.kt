@@ -43,7 +43,10 @@ object PaperclipWidgets {
                 .createFlow("archive_items", emitInitialState = false)
                 // A sync or a bulk action writes many rows in a burst: redraw once at the end
                 .debounce(500)
-                .collect { PinnedWidget().updateAll(appContext) }
+                .collect {
+                    PinnedWidget().updateAll(appContext)
+                    FocusWidget().updateAll(appContext)
+                }
         }
         scope.launch {
             combine(
@@ -55,6 +58,7 @@ object PaperclipWidgets {
                 .collect {
                     QuickAddWidget().updateAll(appContext)
                     PinnedWidget().updateAll(appContext)
+                    FocusWidget().updateAll(appContext)
                 }
         }
     }

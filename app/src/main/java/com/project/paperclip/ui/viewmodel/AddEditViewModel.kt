@@ -187,6 +187,16 @@ class AddEditViewModel(
         contentUrl.value = path
     }
 
+    /**
+     * A photo drawn on: the new file replaces the photo. A copy made earlier in this session is
+     * deleted; the original goes when the item is saved (see [saveItem]).
+     */
+    fun onPhotoDrawn(path: String) {
+        drawingState.reset()
+        if (contentUrl.value != originalItem?.contentUrl) fileStorageManager.deleteFile(contentUrl.value)
+        contentUrl.value = path
+    }
+
     /** Deletes a drawing file exported in this session but not saved with the item. */
     private fun discardDrawingDraft() {
         val path = contentUrl.value
@@ -299,9 +309,9 @@ class AddEditViewModel(
             )
 
             repository.saveItemWithTags(item, selectedTagIds.value)
-            // An edited drawing is a new file: the previous one is no longer referenced
+            // An edited drawing or a photo drawn on is a new file: the previous one is no longer referenced
             val previousPath = originalItem?.contentUrl
-            if (type == ItemType.DRAWING && previousPath != item.contentUrl) {
+            if ((type == ItemType.DRAWING || type == ItemType.PHOTO) && previousPath != null && previousPath != item.contentUrl) {
                 fileStorageManager.deleteFile(previousPath)
             }
             originalItem = item

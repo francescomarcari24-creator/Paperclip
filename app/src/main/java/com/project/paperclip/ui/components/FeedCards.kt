@@ -80,6 +80,7 @@ import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import com.project.paperclip.util.RichText
+import androidx.compose.material.icons.filled.LinkOff
 import com.project.paperclip.security.PrivateItems
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.material.icons.filled.Lock
@@ -143,6 +144,8 @@ fun FeedCard(
     onToggleRead: (() -> Unit)? = null,
     /** A link was opened from the card: it no longer counts as to be read. */
     onOpened: () -> Unit = {},
+    /** The link no longer works (LinkChecker): a badge says so. */
+    linkBroken: Boolean = false,
     onChecklistToggle: (String, Boolean) -> Unit,
     onOpenVideo: ((String, String) -> Unit)? = null,
     /** Long press: starts the multi-selection. Null where selection isn't available. */
@@ -425,6 +428,22 @@ fun FeedCard(
                                 text = "Da leggere",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.tertiary,
+                                maxLines = 1
+                            )
+                        }
+                        if (linkBroken) {
+                            if (itemWithDetails.folder != null || item.isUnread) Spacer(modifier = Modifier.width(10.dp))
+                            Icon(
+                                imageVector = Icons.Default.LinkOff,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Text(
+                                text = "Non raggiungibile",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
                                 maxLines = 1
                             )
                         }

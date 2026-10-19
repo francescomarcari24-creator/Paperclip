@@ -182,6 +182,11 @@ class MainViewModel(
         }
     }
 
+    /** Puts the item in the archive or takes it back out, whatever its state now. */
+    fun setArchived(item: ArchiveItem, archived: Boolean) {
+        viewModelScope.launch { repository.setItemsArchived(listOf(item.id), archived) }
+    }
+
     /** Moves the item to the trash: its files stay until it is deleted for good. */
     fun deleteItem(itemWithDetails: ArchiveItemWithDetails) {
         deleteItems(listOf(itemWithDetails))

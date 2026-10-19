@@ -84,6 +84,13 @@ class ArchiveRepository(
     /** Every item, archived and trashed ones included. */
     suspend fun getAllItems(): List<ArchiveItem> = archiveDao.getAllItems()
 
+    suspend fun getAllFolderIds(): Set<Long> = folderDao.getAllFolders().map { it.id }.toSet()
+
+    suspend fun getAllTagIds(): Set<Long> = tagDao.getAllTags().map { it.id }.toSet()
+
+    /** Saved links outside the trash. */
+    suspend fun getLinkItems(): List<ArchiveItem> = archiveDao.getLinkItems()
+
     /** Addresses of the saved links outside the trash. */
     suspend fun getLinkUrls(): List<String> = archiveDao.getLinkItems().mapNotNull { it.contentUrl }
 
