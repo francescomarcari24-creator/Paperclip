@@ -5,6 +5,7 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.util.Log
 import com.google.gson.Gson
 import com.project.paperclip.data.local.PaperclipDatabase
 import com.project.paperclip.data.model.ArchiveItem
@@ -24,6 +25,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.File
@@ -108,8 +111,11 @@ data class SyncPayload(
  * Shared folders (SharedFolders) use the same server with other people's phones: an invitation
  * (POST /share/invite) agrees on a secret, then GET and POST /share/<id> exchange only that
  * folder, signed with it. Those partners are refused the whole-archive /sync.
+ *
+ * One instance per process ([get]): the sync screen and the automatic sync (AutoSync) share the
+ * server, each holding it with [startP2P] and letting it go with [stopP2P].
  */
-class P2PSyncManager(
+class P2PSyncManager private constructor(
     private val context: Context,
     private val database: PaperclipDatabase
 ) {
@@ -121,8 +127,21 @@ class P2PSyncManager(
     val deviceName: String = Build.MODEL
     // Kept across launches: a new id each time made this device's leftover registrations look
     // like other devices, here and in the peers' lists
-    private val deviceId: String = deviceName + "_" + stableIdSuffix(context)
+    val deviceId: String = deviceName + "_" + stableIdSuffix(context)
     private var localPort: Int = 0
+
+    /** Holders of the running server (screens, AutoSync): it stops when the last one lets go. */
+    private var users = 0
+
+    /**
+     * Fingerprint of the archive right after the last exchange with a paired device: AutoSync
+     * compares it to tell the user's own changes from those a sync just brought in.
+     */
+    @Volatile var lastSyncedFingerprint: Long? = null
+        private set
+
+    /** Told when a paired device of the user shows up on the network (AutoSync). */
+    @Volatile var onTrustedPeerFound: ((PeerDevice) -> Unit)? = null
 
     /** Identity of the running P2P session; null when stopped. A start that loses the race with a stop gives up. */
     @Volatile private var session: Any? = null
@@ -175,6 +194,7 @@ class P2PSyncManager(
     fun startP2P() {
         val current = Any()
         synchronized(this) {
+            users++
             if (session != null) return
             session = current
         }
@@ -213,6 +233,8 @@ class P2PSyncManager(
 
     @Synchronized
     fun stopP2P() {
+        users = (users - 1).coerceAtLeast(0)
+        if (users > 0) return
         session = null
         _isServerRunning.value = false
         runCatching { registrationListener?.let { nsdManager.unregisterService(it) } }
@@ -235,12 +257,18 @@ class P2PSyncManager(
 
     /** Syncs the whole archive with [peer], one of the user's paired devices (TrustedDevices). */
     fun syncWithPeer(peer: PeerDevice) {
-        val trusted = trustedDevices.byId(peer.deviceId) ?: return
-        if (_isSyncing.value) return
-        _isSyncing.value = true
-        _statusMessage.value = "Sincronizzazione in corso con ${peer.name}..."
+        scope.launch { syncNow(peer) }
+    }
 
-        scope.launch {
+    /** Serializes syncs: the screen's button and AutoSync may ask at the same time. */
+    private val syncMutex = Mutex()
+
+    /** [syncWithPeer], waiting for it; false if it failed or [peer] is not paired. */
+    suspend fun syncNow(peer: PeerDevice): Boolean {
+        val trusted = trustedDevices.byId(peer.deviceId) ?: return false
+        return syncMutex.withLock {
+            _isSyncing.value = true
+            _statusMessage.value = "Sincronizzazione in corso con ${peer.name}..."
             try {
                 val remotePayload = exchange(peer.ip, peer.port, "GET /sync", headers = signedHeaders(trusted.secret, "GET", "/sync")) { head, input ->
                     if (head.status == 403) throw IOException(NOT_PAIRED_MESSAGE)
@@ -255,13 +283,34 @@ class P2PSyncManager(
                     if (head.status == 403) throw IOException(NOT_PAIRED_MESSAGE)
                     if (!head.isOk) throw IOException(head.firstLine)
                 }
+                lastSyncedFingerprint = archiveFingerprint()
                 _statusMessage.value = "Sincronizzazione completata con successo con ${peer.name}!"
+                true
             } catch (e: Exception) {
+                Log.w("P2PSync", "Sync with ${peer.name} failed", e)
                 _statusMessage.value = "Errore di sincronizzazione: ${e.localizedMessage}"
+                false
             } finally {
                 _isSyncing.value = false
             }
         }
+    }
+
+    /**
+     * Changes whenever an item, folder or tag is added, edited or deleted here: what a sync
+     * would carry. Ids are local, so it only compares states of this archive.
+     */
+    suspend fun archiveFingerprint(): Long {
+        var hash = 17L
+        database.archiveDao().getAllItems().sortedBy { it.id }.forEach { item ->
+            hash = hash * 31 + item.id
+            hash = hash * 31 + item.updatedAt
+            hash = hash * 31 + (item.deletedAt ?: 0L)
+        }
+        database.folderDao().getAllFolders().forEach { hash = hash * 31 + it.hashCode() }
+        database.tagDao().getAllTags().forEach { hash = hash * 31 + it.hashCode() }
+        hash = hash * 31 + database.archiveDao().getAllCrossRefs().sortedWith(compareBy({ it.itemId }, { it.tagId })).hashCode()
+        return hash
     }
 
     // region NSD
@@ -347,6 +396,7 @@ class P2PSyncManager(
                     if (peer.deviceId in sharedFolders.partnerIds() && synchronized(autoSynced) { autoSynced.add(peer.deviceId) }) {
                         syncSharedFolders(peer)
                     }
+                    if (trustedDevices.byId(peer.deviceId) != null) onTrustedPeerFound?.invoke(peer)
                 }
                 done()
             }
@@ -388,7 +438,11 @@ class P2PSyncManager(
                     val payload = gson.fromJson(input.readBody(head.contentLength), SyncPayload::class.java)
                     output.writeHttpHead(STATUS_OK, 0)
                     output.flush()
-                    if (payload != null && peerIp != null && trusted != null) mergePayload(payload, peerIp, payload.port, trusted.secret)
+                    if (payload != null && peerIp != null && trusted != null) {
+                        mergePayload(payload, peerIp, payload.port, trusted.secret)
+                        // What just arrived is not a change of this device to send back
+                        lastSyncedFingerprint = archiveFingerprint()
+                    }
                 }
                 method == "POST" && path == "/pair/request" -> {
                     val request = runCatching {
@@ -775,14 +829,7 @@ class P2PSyncManager(
 
     // endregion
 
-    /** IPv4 of the Wi-Fi interface, including when this device is the hotspot (swlan/ap). */
-    private fun getLocalIpAddress(): String? = runCatching {
-        NetworkInterface.getNetworkInterfaces().asSequence()
-            .filter { it.isUp && !it.isLoopback && WIFI_INTERFACE_PREFIXES.any(it.name::startsWith) }
-            .flatMap { it.inetAddresses.asSequence() }
-            .firstOrNull { it is Inet4Address }
-            ?.hostAddress
-    }.getOrNull()
+    private fun getLocalIpAddress(): String? = localWifiAddress()
 
     private companion object {
         const val SERVICE_TYPE = "_paperclip-sync._tcp"
@@ -801,7 +848,6 @@ class P2PSyncManager(
         const val HEADER_SHARE = "x-paperclip-share"
         /** Allowed clock difference between the two phones, and replay window of a signed request. */
         const val SIGNATURE_MAX_AGE_MS = 10 * 60 * 1000L
-        val WIFI_INTERFACE_PREFIXES = listOf("wlan", "swlan", "ap")
 
         /**
          * Random suffix generated once per installation. Kept in noBackupFilesDir: restored onto
@@ -813,4 +859,27 @@ class P2PSyncManager(
             return UUID.randomUUID().toString().take(6).also { runCatching { file.writeText(it) } }
         }
     }
+
+    object Instance {
+        @Volatile private var instance: P2PSyncManager? = null
+
+        /** The process' only instance: one server, one NSD registration. */
+        fun get(context: Context): P2PSyncManager = instance ?: synchronized(this) {
+            instance ?: P2PSyncManager(context.applicationContext, PaperclipDatabase.getDatabase(context)).also { instance = it }
+        }
+    }
 }
+
+private val WIFI_INTERFACE_PREFIXES = listOf("wlan", "swlan", "ap")
+
+/**
+ * IPv4 of the Wi-Fi interface, including when this device is the hotspot the others connect to
+ * (swlan/ap): then it is on no Wi-Fi network as a client, yet on the same local network.
+ */
+fun localWifiAddress(): String? = runCatching {
+    NetworkInterface.getNetworkInterfaces().asSequence()
+        .filter { it.isUp && !it.isLoopback && WIFI_INTERFACE_PREFIXES.any(it.name::startsWith) }
+        .flatMap { it.inetAddresses.asSequence() }
+        .firstOrNull { it is Inet4Address }
+        ?.hostAddress
+}.getOrNull()

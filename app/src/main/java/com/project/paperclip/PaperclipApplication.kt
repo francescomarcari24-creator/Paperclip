@@ -7,6 +7,7 @@ import androidx.core.content.ContextCompat
 import com.project.paperclip.content.ContentIndexer
 import com.project.paperclip.linkcheck.LinkChecker
 import com.project.paperclip.rules.AutoRules
+import com.project.paperclip.sync.AutoSync
 import com.project.paperclip.feeds.RssFeeds
 import kotlinx.coroutines.launch
 import com.project.paperclip.wear.WatchNotifier
@@ -33,6 +34,8 @@ class PaperclipApplication : Application() {
         LinkChecker.schedule(this)
         // Automatic rules: new items moved to a folder or tagged
         AutoRules.observeChanges(this, appScope)
+        // Paired devices on the same Wi-Fi sync by themselves after a change
+        AutoSync.start(this, appScope)
         // RSS subscriptions: keeps their periodic check in line with the settings
         appScope.launch { RssFeeds.reschedule(this@PaperclipApplication) }
         // An unlocked widget locks again with the screen. Only while this process lives: the

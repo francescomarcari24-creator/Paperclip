@@ -300,6 +300,10 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
+            AutoSyncCard(onOpenP2PSyncClick = onOpenP2PSyncClick)
+
+            Spacer(modifier = Modifier.height(12.dp))
+
             AutoBackupCard()
 
             Spacer(modifier = Modifier.height(12.dp))

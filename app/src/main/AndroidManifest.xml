@@ -18,6 +18,8 @@
     <!-- Read aloud: the speech goes on with the screen off (ReadAloudService) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- Automatic sync, "Sempre": listens for the paired devices with the app closed (AutoSyncService) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <!-- P2P sync: Android 17+ blocks LAN traffic (NSD, sockets) without it; asked in P2PSyncScreen -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission
@@ -159,6 +161,13 @@
                 android:name="android.service.quicksettings.ACTIVE_TILE"
                 android:value="false" />
         </service>
+
+        <!-- Automatic sync in the background (AutoSync, "Sempre"): keeps the Wi-Fi server reachable
+             by the user's paired devices. connectedDevice: allowed by CHANGE_WIFI_STATE -->
+        <service
+            android:name=".sync.AutoSyncService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
 
         <!-- Read aloud (ReadAloud): keeps the speech going in the background, controls in a notification -->
         <service

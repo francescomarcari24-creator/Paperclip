@@ -17,6 +17,7 @@ import com.project.paperclip.backup.BackupPassword
 import com.project.paperclip.data.local.PaperclipDatabase
 import com.project.paperclip.ui.settings.RestorePasswordDialog
 import com.project.paperclip.ui.share.ImportFileActivity
+import com.project.paperclip.sync.AutoSync
 import java.io.File
 import com.project.paperclip.data.local.UiPreferences
 import com.project.paperclip.data.repository.ArchiveRepository
@@ -144,7 +145,7 @@ class MainActivity : FragmentActivity() {
         resurfacePreferences = ResurfacePreferences(applicationContext)
         securityManager = SecurityManager(applicationContext)
         backupManager = BackupManager(applicationContext, database)
-        p2pSyncManager = P2PSyncManager(applicationContext, database)
+        p2pSyncManager = P2PSyncManager.Instance.get(applicationContext)
         reminderScheduler = ReminderScheduler(applicationContext)
 
         // Not on recreation (rotation…): the notification's item was already opened
@@ -256,6 +257,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
+        // "Con l'app aperta": the paired devices can reach this one while it is on screen
+        AutoSync.setAppVisible(true)
         // Locked from the widget's lock button while the app was in the background
         if (WidgetUnlock.consumeAppLockRequest(this)) securityManager.markUnlocked(false)
         // Unlocked from the home screen widget: the app opens without asking again (WidgetUnlock).
@@ -274,6 +277,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
+        AutoSync.setAppVisible(false)
         securityManager.onAppBackgrounded()
         PrivateItems.lock()
     }

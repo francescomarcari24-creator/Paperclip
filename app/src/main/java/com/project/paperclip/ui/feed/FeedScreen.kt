@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.material3.SnackbarHost
@@ -68,6 +67,12 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Sync
+import com.project.paperclip.ui.components.AppSnackbar
+import com.project.paperclip.ui.components.AppSnackbarVisuals
+import com.project.paperclip.ui.components.SnackbarTone
+import com.project.paperclip.ui.components.showAppSnackbar
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
@@ -213,16 +218,24 @@ fun FeedScreen(
     BackHandler(enabled = selectionMode) { viewModel.clearSelection() }
 
     /** Shown after a swipe: the action is already done, "Annulla" reverts it. */
-    fun offerUndo(message: String, undo: () -> Unit) {
+    fun offerUndo(message: String, trash: Boolean, undo: () -> Unit) {
         snackbarScope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
-            val result = snackbarHostState.showSnackbar(message, actionLabel = "Annulla", duration = SnackbarDuration.Short)
+            val result = snackbarHostState.showAppSnackbar(
+                AppSnackbarVisuals(
+                    message = message,
+                    actionLabel = "Annulla",
+                    // The icon and colors of the swipe that did it
+                    icon = if (trash) Icons.Default.Delete else Icons.Default.Archive,
+                    tone = if (trash) SnackbarTone.DELETE else SnackbarTone.ARCHIVE
+                )
+            )
             if (result == SnackbarResult.ActionPerformed) undo()
         }
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { SnackbarHost(snackbarHostState) { AppSnackbar(it) } },
         topBar = {
             if (selectionMode) {
                 SelectionTopBar(
@@ -249,6 +262,9 @@ fun FeedScreen(
                         onCheckedChange = viewModel::setShowFilters,
                         contentDescription = "Mostra filtri"
                     )
+                    ManualSyncButton(onResult = { message ->
+                        snackbarScope.launch { snackbarHostState.showAppSnackbar(AppSnackbarVisuals(message, icon = Icons.Default.Sync)) }
+                    })
                     IconButton(onClick = onManageFoldersTagsClick) {
                         Icon(Icons.AutoMirrored.Filled.Label, contentDescription = "Cartelle & Etichette")
                     }
@@ -442,11 +458,11 @@ fun FeedScreen(
                                     enabled = !selectionMode,
                                     onTrash = {
                                         viewModel.deleteItem(itemWithDetails)
-                                        offerUndo("Spostato nel cestino") { viewModel.restoreItems(listOf(itemWithDetails.item)) }
+                                        offerUndo("Spostato nel cestino", trash = true) { viewModel.restoreItems(listOf(itemWithDetails.item)) }
                                     },
                                     onArchive = {
                                         viewModel.setArchived(itemWithDetails.item, archived = true)
-                                        offerUndo("Archiviato") { viewModel.setArchived(itemWithDetails.item, archived = false) }
+                                        offerUndo("Archiviato", trash = false) { viewModel.setArchived(itemWithDetails.item, archived = false) }
                                     }
                                 ) {
                                 FeedCard(
