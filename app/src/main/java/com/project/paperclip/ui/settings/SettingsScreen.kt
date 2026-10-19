@@ -254,6 +254,104 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(24.dp))
 
             Text(
+                text = "Contenuti",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            SettingsLinkCard(
+                icon = Icons.Default.RssFeed,
+                title = "Feed RSS",
+                text = "Segui siti e newsletter: i nuovi articoli arrivano da soli tra i Da leggere.",
+                onClick = onOpenRssClick
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            ResurfaceSettingsCard(resurfaceSettings, onResurfaceSettingsChange)
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            SettingsLinkCard(
+                icon = Icons.Default.BorderColor,
+                title = "Evidenziazioni",
+                text = "Tutti i passaggi evidenziati negli articoli salvati e nei PDF, con le note.",
+                onClick = onOpenHighlightsClick
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            SettingsLinkCard(
+                icon = Icons.Outlined.Delete,
+                title = "Cestino",
+                text = "Gli elementi eliminati restano qui per ${ArchiveItem.TRASH_DAYS} giorni, poi vengono cancellati per sempre.",
+                onClick = onOpenTrashClick
+            )
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Text(
+                text = "Automazioni",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            AutoBackupCard()
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            SettingsLinkCard(
+                icon = Icons.Default.Rule,
+                title = "Regole automatiche",
+                text = "Sposta in una cartella o etichetta i nuovi elementi che corrispondono, per esempio i link di un sito.",
+                onClick = onOpenRulesClick
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            LinkCheckCard()
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Text(
+                text = "Sincronizzazione Wi-Fi P2P",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Card(
+                onClick = onOpenP2PSyncClick,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.Wifi,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Sincronizza su Rete Wi-Fi", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text("Sincronizza direttamente con un altro dispositivo Paperclip sulla stessa rete locale.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Text(
                 text = "Backup e Ripristino Dati",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.primary
@@ -298,110 +396,7 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            AutoBackupCard()
-
-            Spacer(modifier = Modifier.height(12.dp))
-
             ImportCard()
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            SettingsLinkCard(
-                icon = Icons.Default.RssFeed,
-                title = "Feed RSS",
-                text = "Segui siti e newsletter: i nuovi articoli arrivano da soli tra i Da leggere.",
-                onClick = onOpenRssClick
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            SettingsLinkCard(
-                icon = Icons.Default.Rule,
-                title = "Regole automatiche",
-                text = "Sposta in una cartella o etichetta i nuovi elementi che corrispondono, per esempio i link di un sito.",
-                onClick = onOpenRulesClick
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            ResurfaceSettingsCard(resurfaceSettings, onResurfaceSettingsChange)
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            LinkCheckCard()
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            SettingsLinkCard(
-                icon = Icons.Default.BorderColor,
-                title = "Evidenziazioni",
-                text = "Tutti i passaggi evidenziati negli articoli salvati e nei PDF, con le note.",
-                onClick = onOpenHighlightsClick
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Card(
-                onClick = onOpenTrashClick,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Outlined.Delete,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(28.dp)
-                    )
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Cestino", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            "Gli elementi eliminati restano qui per ${ArchiveItem.TRASH_DAYS} giorni, poi vengono cancellati per sempre.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Text(
-                text = "Sincronizzazione Wi-Fi P2P",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.primary
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Card(
-                onClick = onOpenP2PSyncClick,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Default.Wifi,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(28.dp)
-                    )
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Sincronizza su Rete Wi-Fi", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text("Sincronizza direttamente con un altro dispositivo Paperclip sulla stessa rete locale.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
         }
 
         if (showPinDialog) {
