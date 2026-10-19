@@ -13,6 +13,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -117,6 +118,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -248,11 +250,21 @@ fun FeedScreen(
                 )
             } else AppTopBar(
                 title = {
+                    // One line: with all the actions there is little room, so it shrinks instead of wrapping
+                    val titleStyle = MaterialTheme.typography.titleLarge
                     Text(
                         text = "Paperclip",
-                        style = MaterialTheme.typography.titleLarge.copy(
+                        style = titleStyle.copy(
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold
+                        ),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                        autoSize = TextAutoSize.StepBased(
+                            minFontSize = 14.sp,
+                            maxFontSize = titleStyle.fontSize,
+                            stepSize = 0.5.sp
                         )
                     )
                 },
