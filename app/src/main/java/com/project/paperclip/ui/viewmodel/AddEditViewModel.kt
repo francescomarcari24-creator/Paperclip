@@ -44,6 +44,9 @@ class AddEditViewModel(
     val isLoading = MutableStateFlow(false)
     val isSaving = MutableStateFlow(false)
 
+    /** An already saved link to the same page: saving stops to ask whether to keep both. */
+    val duplicateLink = MutableStateFlow<ArchiveItem?>(null)
+
     /** The item being edited, so saving keeps fields this screen doesn't show (createdAt, pin, archive). */
     private var originalItem: ArchiveItem? = null
     private var linkPreviewJob: Job? = null
@@ -62,6 +65,7 @@ class AddEditViewModel(
         audioDurationMs.value = null
         isLoading.value = false
         isSaving.value = false
+        duplicateLink.value = null
         originalItem = null
         linkPreviewJob?.cancel()
         audioRecorderManager.cancelRecording()
@@ -228,12 +232,24 @@ class AddEditViewModel(
         }
     }
 
-    fun saveItem(onSaved: () -> Unit) {
+    /** Saves the item; [allowDuplicate] skips the check for a link already in the archive. */
+    fun saveItem(onSaved: () -> Unit, allowDuplicate: Boolean = false) {
         if (isSaving.value) return
         isSaving.value = true
+        duplicateLink.value = null
 
         viewModelScope.launch {
             val type = itemType.value
+            if (type == ItemType.LINK && !allowDuplicate &&
+                (originalItem == null || contentUrl.value != originalItem?.contentUrl)
+            ) {
+                val duplicate = repository.findLinkDuplicate(contentUrl.value, excludeId = originalItem?.id ?: 0)
+                if (duplicate != null) {
+                    duplicateLink.value = duplicate
+                    isSaving.value = false
+                    return@launch
+                }
+            }
             val defaultTitle = when (type) {
                 ItemType.LINK -> "Link Web"
                 ItemType.PHOTO -> "Immagine"
@@ -259,6 +275,8 @@ class AddEditViewModel(
                     ?.let { Converters().fromChecklistItems(it) },
                 // Highlights point at pages of the old file: a replaced PDF starts clean
                 highlightsJson = base.highlightsJson.takeIf { contentUrl.value == base.contentUrl },
+                // Another page or document is something new to read
+                readAt = base.readAt.takeIf { contentUrl.value == base.contentUrl },
                 updatedAt = now
             )
 

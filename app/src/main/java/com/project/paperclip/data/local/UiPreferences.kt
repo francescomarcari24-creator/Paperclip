@@ -35,12 +35,32 @@ enum class AccentColor(val label: String, val seed: Long?) {
     PINK("Rosa", 0xFFF48FB1)
 }
 
+/** Order of the feed, chosen from its filter bar. Pinned items stay on top in every order. */
+enum class SortOrder(val label: String) {
+    NEWEST("Più recenti"),
+    OLDEST("Meno recenti"),
+    UPDATED("Modificati di recente"),
+    TITLE("Titolo (A-Z)"),
+    TYPE("Tipo")
+}
+
 class UiPreferences(private val context: Context) {
 
     companion object {
         val KEY_SHOW_FEED_FILTERS = booleanPreferencesKey("show_feed_filters")
         val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         val KEY_ACCENT_COLOR = stringPreferencesKey("accent_color")
+        val KEY_SORT_ORDER = stringPreferencesKey("sort_order")
+    }
+
+    val sortOrderFlow: Flow<SortOrder> = context.uiDataStore.data.map { prefs ->
+        prefs[KEY_SORT_ORDER]?.let { stored -> SortOrder.entries.firstOrNull { it.name == stored } } ?: SortOrder.NEWEST
+    }
+
+    suspend fun setSortOrder(order: SortOrder) {
+        context.uiDataStore.edit { prefs ->
+            prefs[KEY_SORT_ORDER] = order.name
+        }
     }
 
     val showFeedFiltersFlow: Flow<Boolean> = context.uiDataStore.data.map { prefs ->

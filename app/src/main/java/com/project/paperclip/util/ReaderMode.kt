@@ -3,6 +3,7 @@ package com.project.paperclip.util
 import android.content.Context
 import org.json.JSONObject
 import org.json.JSONTokener
+import org.jsoup.Jsoup
 
 /**
  * Reader mode for the in-app browser: Mozilla's Readability (assets/readability) extracts the
@@ -60,6 +61,27 @@ object ReaderMode {
             content = obj.getString("content")
         )
     }.getOrNull()
+
+    /** The article as stored for offline reading (ItemContent.articleJson). */
+    fun toJson(article: Article): String = JSONObject()
+        .put("title", article.title)
+        .put("byline", article.byline)
+        .put("siteName", article.siteName)
+        .put("content", article.content)
+        .toString()
+
+    fun fromJson(json: String?): Article? = runCatching {
+        val obj = JSONObject(json ?: return null)
+        Article(
+            title = obj.optString("title"),
+            byline = obj.optString("byline").takeIf { obj.has("byline") && it.isNotBlank() },
+            siteName = obj.optString("siteName").takeIf { obj.has("siteName") && it.isNotBlank() },
+            content = obj.getString("content")
+        )
+    }.getOrNull()
+
+    /** Text of the article without markup, for the search. */
+    fun plainText(article: Article): String = article.title + "\n" + Jsoup.parse(article.content).text()
 
     /** Complete HTML page of the article, styled with [colors] and readable line lengths. */
     fun buildHtml(article: Article, colors: Colors): String {

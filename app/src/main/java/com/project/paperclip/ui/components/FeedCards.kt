@@ -77,6 +77,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Circle
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import com.project.paperclip.util.RichText
 
 /** Minimum column width of the card boards: a single column on phones, 2-4 on tablets. */
 val FEED_COLUMN_MIN_WIDTH = 300.dp
@@ -92,6 +95,10 @@ fun FeedCard(
     onDeleteItem: () -> Unit,
     /** Opens the item straight in the editor. Null hides the menu entry. */
     onEditItem: (() -> Unit)? = null,
+    /** Toggles a link or PDF between read and "Da leggere". Null hides the menu entry. */
+    onToggleRead: (() -> Unit)? = null,
+    /** A link was opened from the card: it no longer counts as to be read. */
+    onOpened: () -> Unit = {},
     onChecklistToggle: (String, Boolean) -> Unit,
     onOpenVideo: ((String, String) -> Unit)? = null,
     /** Long press: starts the multi-selection. Null where selection isn't available. */
@@ -204,6 +211,7 @@ fun FeedCard(
                                 .combinedClickable(onLongClick = onLongClick) {
                                     if (onOpenVideo != null && !selectionMode && !item.contentUrl.isNullOrBlank()) {
                                         onOpenVideo(item.contentUrl, item.title)
+                                        onOpened()
                                     } else {
                                         onCardClick()
                                     }
@@ -329,8 +337,11 @@ fun FeedCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (itemWithDetails.folder != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (itemWithDetails.folder != null) {
                             Icon(
                                 imageVector = Icons.Default.Folder,
                                 contentDescription = null,
@@ -341,11 +352,28 @@ fun FeedCard(
                             Text(
                                 text = itemWithDetails.folder.name,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                         }
-                    } else {
-                        Spacer(modifier = Modifier.width(1.dp))
+                        if (item.isUnread) {
+                            if (itemWithDetails.folder != null) Spacer(modifier = Modifier.width(10.dp))
+                            Icon(
+                                imageVector = Icons.Default.Bookmark,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.tertiary
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Text(
+                                text = "Da leggere",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                                maxLines = 1
+                            )
+                        }
                     }
 
                     if (selectionMode) {
@@ -396,6 +424,21 @@ fun FeedCard(
                                         }
                                     )
                                 }
+                                if (onToggleRead != null && item.hasReadState) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (item.isUnread) "Segna come letto" else "Segna da leggere") },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onToggleRead()
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (item.isUnread) Icons.Outlined.BookmarkBorder else Icons.Default.Bookmark,
+                                                contentDescription = null
+                                            )
+                                        }
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text(if (item.isArchived) "Ripristina nel Feed" else "Archivia") },
                                     onClick = {
@@ -441,7 +484,7 @@ fun FeedCard(
                 if (!item.description.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = item.description,
+                        text = remember(item.description) { RichText.render(item.description) },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 4,
@@ -460,10 +503,12 @@ fun FeedCard(
                                     onCardClick()
                                 } else if (onOpenVideo != null) {
                                     onOpenVideo(item.contentUrl, item.title)
+                                    onOpened()
                                 } else {
                                     try {
                                         val browserIntent = Intent(Intent.ACTION_VIEW, item.contentUrl.toUri())
                                         context.startActivity(browserIntent)
+                                        onOpened()
                                     } catch (_: Exception) {}
                                 }
                             },

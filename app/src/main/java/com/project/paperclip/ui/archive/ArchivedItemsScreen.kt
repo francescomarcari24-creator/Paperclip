@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Unarchive
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,6 +42,7 @@ import com.project.paperclip.ui.feed.BulkTagDialog
 import com.project.paperclip.ui.feed.MoveToFolderDialog
 import com.project.paperclip.ui.feed.SelectionTopBar
 import com.project.paperclip.ui.feed.moveMessage
+import com.project.paperclip.ui.feed.trashMessage
 import com.project.paperclip.ui.video.InAppVideoViewerScreen
 import com.project.paperclip.ui.viewmodel.MainViewModel
 import com.project.paperclip.util.AudioPlayerManager
@@ -52,7 +54,8 @@ fun ArchivedItemsScreen(
     audioPlayerManager: AudioPlayerManager,
     onBackClick: () -> Unit,
     onItemClick: (Long) -> Unit,
-    onEditItemClick: (Long) -> Unit
+    onEditItemClick: (Long) -> Unit,
+    onOpenTrashClick: () -> Unit
 ) {
     val archivedItems by viewModel.archivedItems.collectAsState()
     val folders by viewModel.folders.collectAsState()
@@ -116,6 +119,11 @@ fun ArchivedItemsScreen(
                         IconButton(onClick = onBackClick) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Indietro")
                         }
+                    },
+                    actions = {
+                        IconButton(onClick = onOpenTrashClick) {
+                            Icon(Icons.Outlined.Delete, contentDescription = "Cestino")
+                        }
                     }
                 )
             }
@@ -169,8 +177,13 @@ fun ArchivedItemsScreen(
                             isSelected = itemId in selection,
                             onTogglePin = { viewModel.togglePin(itemWithDetails) },
                             onToggleArchive = { viewModel.toggleArchive(itemWithDetails) },
-                            onDeleteItem = { viewModel.deleteItem(itemWithDetails) },
+                            onDeleteItem = {
+                                viewModel.deleteItem(itemWithDetails)
+                                Toast.makeText(context, trashMessage(1), Toast.LENGTH_SHORT).show()
+                            },
                             onEditItem = { onEditItemClick(itemId) },
+                            onToggleRead = { viewModel.setRead(itemWithDetails.item, itemWithDetails.item.isUnread) },
+                            onOpened = { viewModel.markOpened(itemWithDetails.item) },
                             onChecklistToggle = { checklistItemId, isChecked ->
                                 viewModel.updateChecklistItem(itemWithDetails, checklistItemId, isChecked)
                             },
@@ -203,7 +216,7 @@ fun ArchivedItemsScreen(
             count = selection.size,
             onConfirm = {
                 viewModel.deleteItems(archivedItems.filter { it.item.id in selection })
-                Toast.makeText(context, if (selection.size == 1) "Eliminato" else "${selection.size} elementi eliminati", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, trashMessage(selection.size), Toast.LENGTH_SHORT).show()
                 showDeleteDialog = false
                 viewModel.clearSelection()
             },

@@ -9,6 +9,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.project.paperclip.data.model.ArchiveItem
 import com.project.paperclip.data.model.Folder
+import com.project.paperclip.data.model.ItemContent
 import com.project.paperclip.data.model.ItemTagCrossRef
 import com.project.paperclip.data.model.Tag
 
@@ -17,9 +18,10 @@ import com.project.paperclip.data.model.Tag
         ArchiveItem::class,
         Folder::class,
         Tag::class,
-        ItemTagCrossRef::class
+        ItemTagCrossRef::class,
+        ItemContent::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -28,6 +30,7 @@ abstract class PaperclipDatabase : RoomDatabase() {
     abstract fun archiveDao(): ArchiveDao
     abstract fun folderDao(): FolderDao
     abstract fun tagDao(): TagDao
+    abstract fun itemContentDao(): ItemContentDao
 
     companion object {
         /** PDF highlights. */
@@ -45,6 +48,22 @@ abstract class PaperclipDatabase : RoomDatabase() {
             }
         }
 
+        /** Trash, read state, and the extracted content of items (offline copies, searchable text). */
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE archive_items ADD COLUMN deletedAt INTEGER")
+                db.execSQL("ALTER TABLE archive_items ADD COLUMN readAt INTEGER")
+                // Links saved before the read state existed count as read: only new ones are "Da leggere"
+                db.execSQL("UPDATE archive_items SET readAt = updatedAt")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `item_content` (`itemId` INTEGER NOT NULL, `sourceKey` TEXT NOT NULL, " +
+                        "`text` TEXT, `articleJson` TEXT, `indexedAt` INTEGER, `attempts` INTEGER NOT NULL, " +
+                        "`attemptedAt` INTEGER NOT NULL, PRIMARY KEY(`itemId`), FOREIGN KEY(`itemId`) " +
+                        "REFERENCES `archive_items`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: PaperclipDatabase? = null
 
@@ -55,7 +74,7 @@ abstract class PaperclipDatabase : RoomDatabase() {
                     PaperclipDatabase::class.java,
                     "paperclip_database"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
                 INSTANCE = instance

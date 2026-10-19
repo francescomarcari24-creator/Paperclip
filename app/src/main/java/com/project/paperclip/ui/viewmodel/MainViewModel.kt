@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.project.paperclip.data.local.Converters
 import com.project.paperclip.data.local.AccentColor
+import com.project.paperclip.data.local.SortOrder
 import com.project.paperclip.data.local.ThemeMode
 import com.project.paperclip.data.local.UiPreferences
 import com.project.paperclip.data.model.ArchiveItem
@@ -26,6 +27,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.text.Collator
+import java.util.Locale
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(
@@ -41,6 +44,15 @@ class MainViewModel(
     val selectedTagIds = MutableStateFlow<Set<Long>>(emptySet())
     /** Shows only pinned items; combines with the other filters. */
     val pinnedOnly = MutableStateFlow(false)
+    /** Shows only links and PDFs not yet read; combines with the other filters. */
+    val unreadOnly = MutableStateFlow(false)
+
+    val sortOrder: StateFlow<SortOrder> = uiPreferences.sortOrderFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SortOrder.NEWEST)
+
+    fun setSortOrder(order: SortOrder) {
+        viewModelScope.launch { uiPreferences.setSortOrder(order) }
+    }
 
     // Eager so the stored value is ready before the feed is first drawn
     val showFilters: StateFlow<Boolean> = uiPreferences.showFeedFiltersFlow
@@ -78,8 +90,14 @@ class MainViewModel(
             FeedFilter(type, folderId, query, tagIds.filterTo(mutableSetOf()) { it in existingTagIds })
         }
             .flatMapLatest { f -> repository.getFilteredItemsFlow(f.type, f.folderId, f.query, f.tagIds) }
-            .combine(pinnedOnly) { list, onlyPinned -> if (onlyPinned) list.filter { it.item.isPinned } else list }
+            .combine(combine(pinnedOnly, unreadOnly, sortOrder) { pinned, unread, order -> Triple(pinned, unread, order) }) { list, (onlyPinned, onlyUnread, order) ->
+                list.filter { (!onlyPinned || it.item.isPinned) && (!onlyUnread || it.item.isUnread) }
+                    .sortedWith(compareByDescending<ArchiveItemWithDetails> { it.item.isPinned }.then(order.comparator()))
+            }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val trashedItems: StateFlow<List<ArchiveItemWithDetails>> = repository.getTrashedItemsFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun toggleTagFilter(tagId: Long) {
         selectedTagIds.value = selectedTagIds.value.let { if (tagId in it) it - tagId else it + tagId }
@@ -102,13 +120,47 @@ class MainViewModel(
         }
     }
 
+    /** Moves the item to the trash: its files stay until it is deleted for good. */
     fun deleteItem(itemWithDetails: ArchiveItemWithDetails) {
-        val item = itemWithDetails.item
+        deleteItems(listOf(itemWithDetails))
+    }
+
+    /** Marks a link or PDF as read (or back to "Da leggere"). */
+    fun setRead(item: ArchiveItem, read: Boolean) {
+        viewModelScope.launch { repository.updateItem(item.copy(readAt = if (read) System.currentTimeMillis() else null)) }
+    }
+
+    /** A link or PDF was opened: it no longer counts as to be read. */
+    fun markOpened(item: ArchiveItem) {
+        if (item.isUnread) setRead(item, true)
+    }
+
+    // Trash
+
+    fun restoreItems(items: List<ArchiveItem>) {
         viewModelScope.launch {
-            if (item.itemType in MEDIA_TYPES) fileStorageManager.deleteFile(item.contentUrl)
-            repository.deleteItem(item)
-            reminderScheduler.cancel(item.id)
+            repository.setItemsTrashed(items.map { it.id }, trashed = false)
+            items.forEach { reminderScheduler.schedule(it.copy(deletedAt = null)) }
         }
+    }
+
+    /** Deletes items in the trash for good, with their media files. */
+    fun deleteForever(items: List<ArchiveItem>) {
+        viewModelScope.launch { deleteWithFiles(items) }
+    }
+
+    /** Deletes for good what has been in the trash longer than [ArchiveItem.TRASH_DAYS]. */
+    fun purgeExpiredTrash() {
+        viewModelScope.launch {
+            val cutoff = System.currentTimeMillis() - ArchiveItem.TRASH_DAYS * 24 * 60 * 60 * 1000L
+            deleteWithFiles(repository.getTrashedBefore(cutoff))
+        }
+    }
+
+    private suspend fun deleteWithFiles(items: List<ArchiveItem>) {
+        repository.deleteItems(items)
+        items.forEach { reminderScheduler.cancel(it.id) }
+        items.filter { it.itemType in MEDIA_TYPES }.forEach { fileStorageManager.deleteFile(it.contentUrl) }
     }
 
     /** Sets the item's reminder ([minutes] null: removes it) and schedules its alarm. */
@@ -164,13 +216,12 @@ class MainViewModel(
         viewModelScope.launch { repository.moveItemsToFolder(itemIds, folderId) }
     }
 
-    /** Deletes the items and their media files, like [deleteItem] for each of them. */
+    /** Moves the items to the trash; their reminders stop until they are restored. */
     fun deleteItems(items: List<ArchiveItemWithDetails>) {
-        val toDelete = items.map { it.item }
+        val toTrash = items.map { it.item }
         viewModelScope.launch {
-            repository.deleteItems(toDelete)
-            toDelete.forEach { reminderScheduler.cancel(it.id) }
-            toDelete.filter { it.itemType in MEDIA_TYPES }.forEach { fileStorageManager.deleteFile(it.contentUrl) }
+            repository.setItemsTrashed(toTrash.map { it.id }, trashed = true)
+            toTrash.forEach { reminderScheduler.cancel(it.id) }
         }
     }
 
@@ -233,5 +284,16 @@ class MainViewModel(
 
     private companion object {
         val MEDIA_TYPES = setOf(ItemType.PHOTO, ItemType.VIDEO, ItemType.AUDIO, ItemType.DRAWING, ItemType.PDF)
+
+        /** Titles in dictionary order: accents and case don't push an item to the end. */
+        val titleCollator: Collator = Collator.getInstance(Locale.ITALIAN).apply { strength = Collator.PRIMARY }
+
+        fun SortOrder.comparator(): Comparator<ArchiveItemWithDetails> = when (this) {
+            SortOrder.NEWEST -> compareByDescending { it.item.createdAt }
+            SortOrder.OLDEST -> compareBy { it.item.createdAt }
+            SortOrder.UPDATED -> compareByDescending { it.item.updatedAt }
+            SortOrder.TITLE -> Comparator { a, b -> titleCollator.compare(a.item.title, b.item.title) }
+            SortOrder.TYPE -> compareBy<ArchiveItemWithDetails> { it.item.itemType.ordinal }.thenByDescending { it.item.createdAt }
+        }
     }
 }

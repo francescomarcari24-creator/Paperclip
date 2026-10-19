@@ -10,6 +10,7 @@ import com.google.gson.Gson
 import com.project.paperclip.data.local.PaperclipDatabase
 import com.project.paperclip.data.model.ArchiveItem
 import com.project.paperclip.data.model.Folder
+import com.project.paperclip.data.model.ItemContent
 import com.project.paperclip.data.model.ItemTagCrossRef
 import com.project.paperclip.data.model.Tag
 import kotlinx.coroutines.CoroutineScope
@@ -45,7 +46,9 @@ data class SyncPayload(
     val folders: List<Folder>,
     val tags: List<Tag>,
     val items: List<ArchiveItem>,
-    val crossRefs: List<ItemTagCrossRef>
+    val crossRefs: List<ItemTagCrossRef>,
+    /** Offline copies and extracted text; null from a peer with an older version of the app. */
+    val contents: List<ItemContent>? = null
 )
 
 /**
@@ -331,7 +334,8 @@ class P2PSyncManager(
         folders = database.folderDao().getAllFolders(),
         tags = database.tagDao().getAllTags(),
         items = database.archiveDao().getAllItems(),
-        crossRefs = database.archiveDao().getAllCrossRefs()
+        crossRefs = database.archiveDao().getAllCrossRefs(),
+        contents = database.itemContentDao().getAllIndexed()
     )
 
     /**
@@ -357,6 +361,12 @@ class P2PSyncManager(
                 )
             }
         val remoteTagIdsByItem = payload.crossRefs.groupBy({ it.itemId }, { it.tagId })
+        // Only content built from the item's current URL or file on the peer: an older one is stale
+        val remoteUrls = payload.items.associate { it.id to it.contentUrl }
+        val remoteContents = payload.contents.orEmpty()
+            .filter { it.sourceKey == remoteUrls[it.itemId] }
+            .associateBy { it.itemId }
+        val contentDao = database.itemContentDao()
 
         database.withTransaction {
             val localFolders = folderDao.getAllFolders().associateBy { it.name }
@@ -381,6 +391,12 @@ class P2PSyncManager(
                 remoteTagIdsByItem[remote.id].orEmpty()
                     .mapNotNull { tagIdMap[it] }
                     .forEach { archiveDao.insertItemTagCrossRef(ItemTagCrossRef(itemId = itemId, tagId = it)) }
+                // Keyed to the local media path, so the indexer doesn't extract the file again
+                val mergedUrl = merged.contentUrl
+                val content = remoteContents[remote.id]
+                if (content != null && mergedUrl != null) {
+                    contentDao.upsert(content.copy(itemId = itemId, sourceKey = mergedUrl))
+                }
             }
         }
     }

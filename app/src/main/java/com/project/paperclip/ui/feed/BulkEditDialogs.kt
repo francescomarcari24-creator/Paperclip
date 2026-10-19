@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import com.project.paperclip.data.model.ArchiveItem
 import com.project.paperclip.data.model.ArchiveItemWithDetails
 import com.project.paperclip.data.model.Folder
 import com.project.paperclip.data.model.Tag
@@ -239,8 +240,9 @@ fun BulkDeleteDialog(count: Int, onConfirm: () -> Unit, onDismiss: () -> Unit) {
         title = { Text("Elimina ${itemsLabel(count)}") },
         text = {
             Text(
-                if (count == 1) "Sei sicuro di voler eliminare definitivamente l'elemento selezionato dall'archivio?"
-                else "Sei sicuro di voler eliminare definitivamente i $count elementi selezionati dall'archivio?"
+                (if (count == 1) "L'elemento selezionato verrà spostato nel cestino."
+                else "I $count elementi selezionati verranno spostati nel cestino.") +
+                    " Potrai ripristinarli per ${ArchiveItem.TRASH_DAYS} giorni."
             )
         },
         confirmButton = {
@@ -259,6 +261,10 @@ fun moveMessage(count: Int, folder: Folder?): String {
         if (one) "Tolto dalla cartella" else "Tolti dalle cartelle"
     }
 }
+
+/** Confirmation after moving [count] items to the trash. */
+fun trashMessage(count: Int): String =
+    if (count == 1) "Spostato nel cestino" else "$count elementi spostati nel cestino"
 
 /** "1 elemento" / "3 elementi". */
 fun itemsLabel(count: Int): String = if (count == 1) "1 elemento" else "$count elementi"

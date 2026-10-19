@@ -37,6 +37,7 @@ import com.project.paperclip.ui.lock.LockScreen
 import com.project.paperclip.ui.selection.ItemTypeSelectionScreen
 import com.project.paperclip.ui.settings.SettingsScreen
 import com.project.paperclip.ui.sync.P2PSyncScreen
+import com.project.paperclip.ui.trash.TrashScreen
 import com.project.paperclip.ui.viewmodel.AddEditViewModel
 import com.project.paperclip.ui.viewmodel.MainViewModel
 import com.project.paperclip.util.AudioPlayerManager
@@ -53,6 +54,7 @@ object Destinations {
     const val FOLDERS_TAGS = "folders_tags"
     const val SETTINGS = "settings"
     const val P2P_SYNC = "p2p_sync"
+    const val TRASH = "trash"
 
     fun detailRoute(itemId: Long) = "detail/$itemId"
     /** [capture]: a new photo or audio item opens straight on the in-app camera or recorder. */
@@ -222,7 +224,15 @@ fun PaperclipAppNav(
                 onEditItemClick = { itemId ->
                     addEditViewModel.loadItem(itemId)
                     navController.navigate(Destinations.addEditRoute(itemId))
-                }
+                },
+                onOpenTrashClick = { navController.navigate(Destinations.TRASH) }
+            )
+        }
+
+        composable(Destinations.TRASH) {
+            TrashScreen(
+                viewModel = mainViewModel,
+                onBackClick = { navController.popBackStack() }
             )
         }
 
@@ -319,7 +329,8 @@ fun PaperclipAppNav(
                 onImportBackupClick = onImportBackupClick,
                 onOpenP2PSyncClick = {
                     navController.navigate(Destinations.P2P_SYNC)
-                }
+                },
+                onOpenTrashClick = { navController.navigate(Destinations.TRASH) }
             )
         }
 

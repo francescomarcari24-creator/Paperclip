@@ -198,6 +198,7 @@ class MainActivity : FragmentActivity() {
         if (WidgetUnlock.isUnlocked(this)) securityManager.markUnlocked(true)
         // Reminders of items brought by a sync or a backup restore get their alarms here
         lifecycleScope.launch { reminderScheduler.rescheduleAll(repository) }
+        mainViewModel.purgeExpiredTrash()
         lifecycleScope.launch {
             val timeout = securityPreferences.lockTimeoutSecondsFlow.first()
             if (securityManager.shouldLockOnReturn(timeout)) {

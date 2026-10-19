@@ -104,6 +104,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import com.project.paperclip.data.local.SortOrder
 import com.project.paperclip.data.model.Folder
 import com.project.paperclip.data.model.ItemType
 import com.project.paperclip.data.model.Tag
@@ -139,6 +143,8 @@ fun FeedScreen(
             viewModel.selectedFolderId.value,
             viewModel.selectedTagIds.value,
             viewModel.pinnedOnly.value,
+            viewModel.unreadOnly.value,
+            viewModel.sortOrder.value,
             viewModel.searchQuery.value
         )
         var lastFilter = currentFilter()
@@ -161,6 +167,8 @@ fun FeedScreen(
     val tags by viewModel.tags.collectAsState()
     val selectedTagIds by viewModel.selectedTagIds.collectAsState()
     val pinnedOnly by viewModel.pinnedOnly.collectAsState()
+    val unreadOnly by viewModel.unreadOnly.collectAsState()
+    val sortOrder by viewModel.sortOrder.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
 
     val showFilters by viewModel.showFilters.collectAsState()
@@ -295,6 +303,12 @@ fun FeedScreen(
                             leadingIcon = if (pinnedOnly) Icons.Filled.PushPin else Icons.Outlined.PushPin
                         )
                         FilterPill(
+                            selected = unreadOnly,
+                            onClick = { viewModel.unreadOnly.value = !unreadOnly },
+                            label = "Da leggere",
+                            leadingIcon = if (unreadOnly) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder
+                        )
+                        FilterPill(
                             selected = selectedType == null,
                             onClick = { viewModel.selectedType.value = null },
                             label = "Tutti",
@@ -330,6 +344,7 @@ fun FeedScreen(
                             onClear = { viewModel.selectedTagIds.value = emptySet() },
                             modifier = Modifier.weight(1f)
                         )
+                        SortPicker(selected = sortOrder, onSelect = viewModel::setSortOrder)
                     }
                 }
             }
@@ -395,8 +410,13 @@ fun FeedScreen(
                                     isSelected = itemId in selection,
                                     onTogglePin = { viewModel.togglePin(itemWithDetails) },
                                     onToggleArchive = { viewModel.toggleArchive(itemWithDetails) },
-                                    onDeleteItem = { viewModel.deleteItem(itemWithDetails) },
+                                    onDeleteItem = {
+                                        viewModel.deleteItem(itemWithDetails)
+                                        Toast.makeText(context, "Spostato nel cestino", Toast.LENGTH_SHORT).show()
+                                    },
                                     onEditItem = { onEditItemClick(itemId) },
+                                    onToggleRead = { viewModel.setRead(itemWithDetails.item, itemWithDetails.item.isUnread) },
+                                    onOpened = { viewModel.markOpened(itemWithDetails.item) },
                                     onChecklistToggle = { checklistItemId, isChecked ->
                                         viewModel.updateChecklistItem(itemWithDetails, checklistItemId, isChecked)
                                     },
@@ -431,7 +451,7 @@ fun FeedScreen(
             count = selection.size,
             onConfirm = {
                 viewModel.deleteItems(items.filter { it.item.id in selection })
-                Toast.makeText(context, if (selection.size == 1) "Eliminato" else "${selection.size} elementi eliminati", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, trashMessage(selection.size), Toast.LENGTH_SHORT).show()
                 showDeleteDialog = false
                 viewModel.clearSelection()
             },
@@ -649,6 +669,48 @@ private fun TagPicker(
                     leadingIcon = {
                         RoundedCheckbox(checked = tag.id in selectedTagIds)
                     }
+                )
+            }
+        }
+    }
+}
+
+/** Icon-only pill opening the feed order; highlighted when it isn't the default (newest first). */
+@Composable
+private fun SortPicker(selected: SortOrder, onSelect: (SortOrder) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val custom = selected != SortOrder.NEWEST
+    Box {
+        Box(
+            modifier = Modifier
+                .size(width = 44.dp, height = 32.dp)
+                .clip(PILL_SHAPE)
+                .then(
+                    if (custom) Modifier.background(colors.secondaryContainer)
+                    else Modifier.border(1.dp, colors.outlineVariant, PILL_SHAPE)
+                )
+                .selectable(selected = custom, role = Role.Button, onClick = { expanded = true })
+                .semantics { contentDescription = "Ordina: ${selected.label}" },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.AutoMirrored.Filled.Sort,
+                contentDescription = null,
+                tint = if (custom) colors.onSecondaryContainer else colors.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            shape = MENU_SHAPE
+        ) {
+            SortOrder.entries.forEach { order ->
+                DropdownMenuItem(
+                    text = { Text(order.label) },
+                    onClick = { onSelect(order); expanded = false },
+                    trailingIcon = { if (order == selected) Icon(Icons.Default.Check, contentDescription = null) }
                 )
             }
         }

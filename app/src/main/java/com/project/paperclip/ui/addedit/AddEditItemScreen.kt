@@ -119,6 +119,8 @@ import com.project.paperclip.ui.viewmodel.AddEditViewModel
 import com.project.paperclip.util.FileStorageManager
 import java.io.File
 import com.project.paperclip.ui.components.readableWidth
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -149,6 +151,7 @@ fun AddEditItemScreen(
     val checklistItems by viewModel.checklistItems.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val isSaving by viewModel.isSaving.collectAsState()
+    val duplicateLink by viewModel.duplicateLink.collectAsState()
 
     var showAddChecklistDialog by remember { mutableStateOf(false) }
     var editingChecklistItem by remember { mutableStateOf<ChecklistItem?>(null) }
@@ -839,14 +842,32 @@ fun AddEditItemScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
+                // Kept as a TextFieldValue here so the formatting buttons can wrap the selection;
+                // the ViewModel holds the plain text, which the link preview and the scanner also set
+                var descriptionValue by remember { mutableStateOf(TextFieldValue(description)) }
+                LaunchedEffect(description) {
+                    if (descriptionValue.text != description) {
+                        descriptionValue = TextFieldValue(description, TextRange(description.length))
+                    }
+                }
                 OutlinedTextField(
-                    value = description,
-                    onValueChange = { viewModel.description.value = it },
+                    value = descriptionValue,
+                    onValueChange = {
+                        descriptionValue = it
+                        viewModel.description.value = it.text
+                    },
                     label = { Text("Note / Descrizione") },
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(bringTextFieldsIntoView),
                     minLines = 4
+                )
+                RichTextToolbar(
+                    value = descriptionValue,
+                    onValueChange = {
+                        descriptionValue = it
+                        viewModel.description.value = it.text
+                    }
                 )
             }
 
@@ -1013,6 +1034,28 @@ fun AddEditItemScreen(
                     },
                     onConfirmAndContinue = { text -> viewModel.addChecklistItem(text) },
                     onDismiss = { showAddChecklistDialog = false }
+                )
+            }
+
+            duplicateLink?.let { existing ->
+                AlertDialog(
+                    onDismissRequest = { viewModel.duplicateLink.value = null },
+                    title = { Text("Link già salvato") },
+                    text = {
+                        Text(
+                            "Questo link è già nell'archivio" +
+                                (if (existing.isArchived) " storico" else "") +
+                                ": \"${existing.title}\". Vuoi salvarlo comunque?"
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { viewModel.saveItem(onSaved, allowDuplicate = true) }) {
+                            Text("Salva comunque")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { viewModel.duplicateLink.value = null }) { Text("Annulla") }
+                    }
                 )
             }
         }

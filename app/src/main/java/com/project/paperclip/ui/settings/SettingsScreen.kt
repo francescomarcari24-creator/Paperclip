@@ -52,6 +52,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.project.paperclip.data.local.AccentColor
 import com.project.paperclip.data.local.ThemeMode
+import com.project.paperclip.data.model.ArchiveItem
+import androidx.compose.material.icons.outlined.Delete
 import com.project.paperclip.security.SecurityManager
 import com.project.paperclip.security.SecurityPreferences
 import kotlinx.coroutines.launch
@@ -69,7 +71,8 @@ fun SettingsScreen(
     onBackClick: () -> Unit,
     onExportBackupClick: () -> Unit,
     onImportBackupClick: () -> Unit,
-    onOpenP2PSyncClick: () -> Unit
+    onOpenP2PSyncClick: () -> Unit,
+    onOpenTrashClick: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val isLockEnabled by securityPreferences.isLockEnabledFlow.collectAsState(initial = false)
@@ -279,6 +282,40 @@ fun SettingsScreen(
                         Icon(Icons.Default.Download, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Importa Backup da File")
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            AutoBackupCard()
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Card(
+                onClick = onOpenTrashClick,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Outlined.Delete,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Cestino", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            "Gli elementi eliminati restano qui per ${ArchiveItem.TRASH_DAYS} giorni, poi vengono cancellati per sempre.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

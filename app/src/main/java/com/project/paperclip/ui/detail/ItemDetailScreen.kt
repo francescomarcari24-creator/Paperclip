@@ -114,6 +114,16 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.core.content.ContextCompat
 import com.project.paperclip.reminder.ReminderScheduler
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.OfflinePin
+import androidx.compose.material3.FilterChip
+import androidx.compose.ui.text.AnnotatedString
+import com.project.paperclip.content.ContentIndexer
+import com.project.paperclip.ui.reader.OfflineReaderScreen
+import com.project.paperclip.util.LinkUrls
+import com.project.paperclip.util.ReaderMode
+import com.project.paperclip.util.RichText
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -133,16 +143,31 @@ fun ItemDetailScreen(
     // Observed, so pin/archive/checklist changes show up without manual state patching
     val itemWithDetails by remember(itemId) { repository.getItemWithDetailsFlow(itemId) }
         .collectAsState(initial = null)
-    var showDeleteDialog by remember { mutableStateOf(false) }
+    // Offline copy of a link's article, saved by ContentIndexer or by the in-app reader mode
+    val itemContent by remember(itemId) { repository.getItemContentFlow(itemId) }.collectAsState(initial = null)
+    val offlineArticle = remember(itemContent?.articleJson) { ReaderMode.fromJson(itemContent?.articleJson) }
+    var showOfflineReader by remember { mutableStateOf(false) }
     var showInAppVideoViewer by remember { mutableStateOf(false) }
     var showPdfViewer by remember { mutableStateOf(false) }
     var pdfViewerPage by remember { mutableIntStateOf(0) }
+
+    val currentItem = itemWithDetails?.item
+
     fun openPdf(page: Int) {
         pdfViewerPage = page
         showPdfViewer = true
+        currentItem?.let(mainViewModel::markOpened)
     }
 
-    val currentItem = itemWithDetails?.item
+    fun openInApp() {
+        showInAppVideoViewer = true
+        currentItem?.let(mainViewModel::markOpened)
+    }
+
+    fun openOffline() {
+        showOfflineReader = true
+        currentItem?.let(mainViewModel::markOpened)
+    }
 
     var showReminderDialog by remember { mutableStateOf(false) }
     var showExactAlarmDialog by remember { mutableStateOf(false) }
@@ -224,11 +249,29 @@ fun ItemDetailScreen(
         return
     }
 
+    if (showOfflineReader && offlineArticle != null) {
+        OfflineReaderScreen(
+            article = offlineArticle,
+            url = currentItem?.contentUrl,
+            onBackClick = { showOfflineReader = false }
+        )
+        return
+    }
+
     if (showInAppVideoViewer && !currentItem?.contentUrl.isNullOrEmpty()) {
         InAppVideoViewerScreen(
             videoPath = currentItem.contentUrl,
             title = currentItem.title,
-            onBackClick = { showInAppVideoViewer = false }
+            onBackClick = { showInAppVideoViewer = false },
+            onArticleExtracted = { article, pageUrl ->
+                // Only the item's own page (not one reached through its links), and only when the
+                // background extraction found nothing: pages built by scripts
+                if (currentItem.itemType == ItemType.LINK && offlineArticle == null &&
+                    LinkUrls.samePage(pageUrl, currentItem.contentUrl)
+                ) {
+                    scope.launch { ContentIndexer.saveArticle(context, currentItem, article) }
+                }
+            }
         )
         return
     }
@@ -292,8 +335,12 @@ fun ItemDetailScreen(
                             Icon(Icons.Default.Edit, contentDescription = "Modifica")
                         }
 
-                        // Delete Action
-                        IconButton(onClick = { showDeleteDialog = true }) {
+                        // Delete Action: to the trash, so no confirmation is needed
+                        IconButton(onClick = {
+                            mainViewModel.deleteItem(itemWithDetails!!)
+                            Toast.makeText(context, "Spostato nel cestino", Toast.LENGTH_SHORT).show()
+                            onItemDeleted()
+                        }) {
                             Icon(Icons.Default.Delete, contentDescription = "Elimina", tint = MaterialTheme.colorScheme.error)
                         }
                     }
@@ -396,13 +443,13 @@ fun ItemDetailScreen(
                                     data = item.previewImageUrl,
                                     isVideoFrame = false,
                                     showPlay = VideoUrlUtil.isVideoLink(item.contentUrl),
-                                    onClick = { showInAppVideoViewer = true },
+                                    onClick = ::openInApp,
                                     modifier = mediaPane
                                 )
                             } else {
                                 LinkPlaceholder(
                                     url = item.contentUrl,
-                                    onClick = { showInAppVideoViewer = true },
+                                    onClick = ::openInApp,
                                     modifier = mediaPane
                                 )
                             }
@@ -424,7 +471,10 @@ fun ItemDetailScreen(
 
                             ItemType.NOTE -> ContentSheet(modifier = textPane) {
                                 Text(
-                                    text = item.description?.takeIf { it.isNotBlank() } ?: "Nessun testo",
+                                    text = remember(item.description) {
+                                        item.description?.takeIf { it.isNotBlank() }?.let(RichText::render)
+                                            ?: AnnotatedString("Nessun testo")
+                                    },
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = if (item.description.isNullOrBlank()) {
                                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -443,9 +493,15 @@ fun ItemDetailScreen(
                             DetailHeader(details)
                             Spacer(modifier = Modifier.height(16.dp))
                             DetailTitle(item, showDescription = item.itemType != ItemType.NOTE)
+                            ReadStateChip(item, onToggle = { mainViewModel.setRead(item, item.isUnread) })
                             if (item.itemType == ItemType.LINK) {
                                 Spacer(modifier = Modifier.height(20.dp))
-                                LinkActions(url = item.contentUrl, onOpenInApp = { showInAppVideoViewer = true })
+                                LinkActions(
+                                    url = item.contentUrl,
+                                    onOpenInApp = ::openInApp,
+                                    onOpenOffline = if (offlineArticle != null) ::openOffline else null,
+                                    onOpenedExternally = { mainViewModel.markOpened(item) }
+                                )
                             }
                             if (item.itemType == ItemType.PDF) {
                                 Spacer(modifier = Modifier.height(20.dp))
@@ -470,6 +526,8 @@ fun ItemDetailScreen(
 
                         DetailTitle(item)
 
+                        ReadStateChip(item, onToggle = { mainViewModel.setRead(item, item.isUnread) })
+
                         Spacer(modifier = Modifier.height(20.dp))
 
                         // Content View based on ItemType
@@ -482,7 +540,7 @@ fun ItemDetailScreen(
                                             .height(220.dp)
                                             .clip(RoundedCornerShape(16.dp))
                                             .clickable {
-                                                showInAppVideoViewer = true
+                                                openInApp()
                                             },
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -515,7 +573,12 @@ fun ItemDetailScreen(
                                     Spacer(modifier = Modifier.height(12.dp))
                                 }
 
-                                LinkActions(url = item.contentUrl, onOpenInApp = { showInAppVideoViewer = true })
+                                LinkActions(
+                                    url = item.contentUrl,
+                                    onOpenInApp = ::openInApp,
+                                    onOpenOffline = if (offlineArticle != null) ::openOffline else null,
+                                    onOpenedExternally = { mainViewModel.markOpened(item) }
+                                )
                             }
 
                             ItemType.PHOTO -> {
@@ -633,30 +696,6 @@ fun ItemDetailScreen(
                 }
             }
         }
-
-        if (showDeleteDialog && itemWithDetails != null) {
-            AlertDialog(
-                onDismissRequest = { showDeleteDialog = false },
-                title = { Text("Elimina elemento") },
-                text = { Text("Sei sicuro di voler eliminare definitivamente '${itemWithDetails!!.item.title}' dall'archivio?") },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            mainViewModel.deleteItem(itemWithDetails!!)
-                            showDeleteDialog = false
-                            onItemDeleted()
-                        }
-                    ) {
-                        Text("Elimina", color = MaterialTheme.colorScheme.error)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showDeleteDialog = false }) {
-                        Text("Annulla")
-                    }
-                }
-            )
-        }
     }
 }
 
@@ -755,11 +794,30 @@ private fun DetailTitle(item: ArchiveItem, showDescription: Boolean = true) {
     if (showDescription && !item.description.isNullOrBlank()) {
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = item.description,
+            text = remember(item.description) { RichText.render(item.description) },
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+}
+
+/** Read / "Da leggere" toggle of a link or PDF; nothing for other types. */
+@Composable
+private fun ReadStateChip(item: ArchiveItem, onToggle: () -> Unit) {
+    if (!item.hasReadState) return
+    Spacer(modifier = Modifier.height(12.dp))
+    FilterChip(
+        selected = item.isUnread,
+        onClick = onToggle,
+        label = { Text(if (item.isUnread) "Da leggere" else "Letto") },
+        leadingIcon = {
+            Icon(
+                imageVector = if (item.isUnread) Icons.Default.Bookmark else Icons.Default.Check,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -990,9 +1048,17 @@ private fun HighlightRow(highlight: PdfHighlight, onClick: () -> Unit) {
     }
 }
 
-/** Open-in-app and open-in-browser buttons of a link, with its URL below. */
+/**
+ * Buttons of a link (open in the app, read the offline copy when there is one, open in the
+ * browser), with its URL below.
+ */
 @Composable
-private fun LinkActions(url: String?, onOpenInApp: () -> Unit) {
+private fun LinkActions(
+    url: String?,
+    onOpenInApp: () -> Unit,
+    onOpenOffline: (() -> Unit)?,
+    onOpenedExternally: () -> Unit
+) {
     if (url.isNullOrBlank()) return
     val context = LocalContext.current
     Button(
@@ -1008,6 +1074,19 @@ private fun LinkActions(url: String?, onOpenInApp: () -> Unit) {
         Text(if (VideoUrlUtil.isVideoLink(url)) "Guarda Video In-App" else "Apri In-App")
     }
 
+    if (onOpenOffline != null) {
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = onOpenOffline,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            Icon(Icons.Default.OfflinePin, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Leggi Copia Offline")
+        }
+    }
+
     Spacer(modifier = Modifier.height(8.dp))
 
     OutlinedButton(
@@ -1015,6 +1094,7 @@ private fun LinkActions(url: String?, onOpenInApp: () -> Unit) {
             try {
                 val intent = Intent(Intent.ACTION_VIEW, url.toUri())
                 context.startActivity(intent)
+                onOpenedExternally()
             } catch (_: Exception) {
                 Toast.makeText(context, "Impossibile aprire il link", Toast.LENGTH_SHORT).show()
             }

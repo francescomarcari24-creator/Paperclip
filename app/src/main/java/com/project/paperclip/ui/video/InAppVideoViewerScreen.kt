@@ -122,7 +122,9 @@ object VideoUrlUtil {
 fun InAppVideoViewerScreen(
     videoPath: String,
     title: String?,
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    /** Reader mode found an article on the page at this URL: lets the caller keep it offline. */
+    onArticleExtracted: ((ReaderMode.Article, String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     var isLoading by remember { mutableStateOf(true) }
@@ -166,6 +168,7 @@ fun InAppVideoViewerScreen(
             val article = ReaderMode.parseResult(result)
             if (article != null) {
                 readerHtml = ReaderMode.buildHtml(article, readerColors)
+                webView.url?.let { onArticleExtracted?.invoke(article, it) }
             } else {
                 Toast.makeText(context, "Modalità lettura non disponibile per questa pagina", Toast.LENGTH_SHORT).show()
             }
@@ -402,7 +405,7 @@ fun InAppVideoViewerScreen(
 
 /** Script-free WebView showing the article extracted by [ReaderMode]. */
 @Composable
-private fun ReaderView(
+fun ReaderView(
     html: String,
     baseUrl: String,
     textZoom: Int,
@@ -447,8 +450,8 @@ private fun WebView.destroyCompletely() {
     destroy()
 }
 
-private fun Color.toCss(): String = String.format(Locale.ROOT, "#%06X", toArgb() and 0xFFFFFF)
+internal fun Color.toCss(): String = String.format(Locale.ROOT, "#%06X", toArgb() and 0xFFFFFF)
 
-private const val READER_ZOOM_STEP = 15
-private const val READER_ZOOM_MIN = 70
-private const val READER_ZOOM_MAX = 200
+internal const val READER_ZOOM_STEP = 15
+internal const val READER_ZOOM_MIN = 70
+internal const val READER_ZOOM_MAX = 200

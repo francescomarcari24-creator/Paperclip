@@ -39,5 +39,19 @@ data class ArchiveItem(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val isPinned: Boolean = false,
-    val isArchived: Boolean = false
-)
+    val isArchived: Boolean = false,
+    /** When the item was moved to the trash; null: not in the trash. Purged after [TRASH_DAYS]. */
+    val deletedAt: Long? = null,
+    /** When a link or PDF was opened or marked as read; null: still to read ("Da leggere"). */
+    val readAt: Long? = null
+) {
+    /** Links and PDFs are the things one saves to read later. */
+    val hasReadState: Boolean get() = itemType == ItemType.LINK || itemType == ItemType.PDF
+
+    val isUnread: Boolean get() = hasReadState && readAt == null
+
+    companion object {
+        /** Days an item stays in the trash before it is deleted for good. */
+        const val TRASH_DAYS = 30
+    }
+}

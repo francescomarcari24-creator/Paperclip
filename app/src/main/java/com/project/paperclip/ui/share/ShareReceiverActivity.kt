@@ -216,6 +216,9 @@ fun ShareSaveSheet(
     var tags by remember { mutableStateOf<List<Tag>>(emptyList()) }
     val selectedTagIds = remember { mutableStateListOf<Long>() }
 
+    // The same page already in the archive: shown as a warning, saving stays possible
+    var duplicateLink by remember { mutableStateOf<ArchiveItem?>(null) }
+
     LaunchedEffect(Unit) {
         folders = repository.getAllFoldersFlow().first()
         tags = repository.getAllTagsFlow().first()
@@ -227,6 +230,7 @@ fun ShareSaveSheet(
             description = metadata.description ?: description
             contentUrl = metadata.url
             previewImageUrl = metadata.imageUrl
+            duplicateLink = repository.findLinkDuplicate(metadata.url)
             isLoading = false
         } else if (initialUri != null) {
             isLoading = true
@@ -277,6 +281,23 @@ fun ShareSaveSheet(
                     CircularProgressIndicator()
                 }
             } else {
+                duplicateLink?.let { existing ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Già nell'archivio" + (if (existing.isArchived) " storico" else "") +
+                                ": \"${existing.title}\"",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },

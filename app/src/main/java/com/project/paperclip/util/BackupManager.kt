@@ -7,6 +7,7 @@ import com.google.gson.Gson
 import com.project.paperclip.data.local.PaperclipDatabase
 import com.project.paperclip.data.model.ArchiveItem
 import com.project.paperclip.data.model.Folder
+import com.project.paperclip.data.model.ItemContent
 import com.project.paperclip.data.model.ItemTagCrossRef
 import com.project.paperclip.data.model.Tag
 import kotlinx.coroutines.Dispatchers
@@ -20,7 +21,9 @@ data class BackupPayload(
     val folders: List<Folder>,
     val tags: List<Tag>,
     val items: List<ArchiveItem>,
-    val crossRefs: List<ItemTagCrossRef>
+    val crossRefs: List<ItemTagCrossRef>,
+    /** Offline copies and extracted text; absent (null) in backups made before they existed. */
+    val contents: List<ItemContent>? = null
 )
 
 class BackupManager(
@@ -36,7 +39,8 @@ class BackupManager(
                 folders = database.folderDao().getAllFolders(),
                 tags = database.tagDao().getAllTags(),
                 items = database.archiveDao().getAllItems(),
-                crossRefs = database.archiveDao().getAllCrossRefs()
+                crossRefs = database.archiveDao().getAllCrossRefs(),
+                contents = database.itemContentDao().getAllIndexed()
             )
             val outputStream = context.contentResolver.openOutputStream(outputUri) ?: return@withContext false
             ZipOutputStream(outputStream.buffered()).use { zipOut ->
@@ -83,14 +87,22 @@ class BackupManager(
             database.withTransaction {
                 restored.folders.forEach { database.folderDao().insertFolder(it) }
                 restored.tags.forEach { database.tagDao().insertTag(it) }
+                val restoredUrls = mutableMapOf<Long, String?>()
                 restored.items.forEach { item ->
                     // Absolute paths differ between devices: point media at the local media folder
                     val localPath = item.contentUrl
                         ?.takeIf { it.contains("/media/") }
                         ?.let { File(mediaDir, it.substringAfterLast('/')).absolutePath }
                     database.archiveDao().insertItem(item.copy(contentUrl = localPath ?: item.contentUrl))
+                    restoredUrls[item.id] = localPath ?: item.contentUrl
                 }
                 restored.crossRefs.forEach { database.archiveDao().insertItemTagCrossRef(it) }
+                // After the items (they are replaced, and their old content with them). Re-keyed to
+                // the local path, or the indexer would think the file changed and extract it again
+                restored.contents.orEmpty().forEach { content ->
+                    val url = restoredUrls[content.itemId] ?: return@forEach
+                    database.itemContentDao().upsert(content.copy(sourceKey = url))
+                }
             }
             true
         } catch (e: Exception) {

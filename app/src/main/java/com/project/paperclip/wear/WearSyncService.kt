@@ -20,6 +20,7 @@ import com.project.paperclip.data.repository.ArchiveRepository
 import com.project.paperclip.reminder.ReminderScheduler
 import com.project.paperclip.security.SecurityPreferences
 import com.project.paperclip.util.FileStorageManager
+import com.project.paperclip.util.RichText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -207,9 +208,9 @@ class WearSyncService : WearableListenerService() {
                 repository.updateItem(updated)
                 ReminderScheduler(applicationContext).schedule(updated)
             }
+            // To the trash, as on the phone: its files stay until it is deleted for good
             "delete" -> {
-                if (item.itemType in MEDIA_TYPES) FileStorageManager(applicationContext).deleteFile(item.contentUrl)
-                repository.deleteItem(item)
+                repository.setItemsTrashed(listOf(item.id), trashed = true)
                 ReminderScheduler(applicationContext).cancel(item.id)
             }
             else -> return JSONObject().put("ok", false).put("error", "unknown op")
@@ -217,16 +218,16 @@ class WearSyncService : WearableListenerService() {
         return JSONObject().put("ok", true)
     }
 
-    /** The item if the watch may see it: phone-only types are refused here too. */
+    /** The item if the watch may see it: phone-only types and trashed items are refused here too. */
     private suspend fun loadItem(id: Long): ArchiveItem? =
-        repository.getItemWithDetailsById(id)?.item?.takeIf { it.itemType !in PHONE_ONLY_TYPES }
+        repository.getItemWithDetailsById(id)?.item?.takeIf { it.itemType !in PHONE_ONLY_TYPES && it.deletedAt == null }
 
     /** A short text the watch can show under the title. */
     private fun snippet(item: ArchiveItem): String? = when (item.itemType) {
         ItemType.CHECKLIST -> converters.toChecklistItems(item.checklistJson).let { list ->
             if (list.isEmpty()) null else "${list.count { it.isChecked }} di ${list.size} completati"
         }
-        else -> item.description
+        else -> item.description?.let(RichText::strip)
     }?.take(MAX_SNIPPET_LENGTH)
 
     override fun onDestroy() {
@@ -252,7 +253,5 @@ class WearSyncService : WearableListenerService() {
         const val MAX_SNIPPET_LENGTH = 140
         /** Never sent to the watch: they need the phone's screen and apps to be used. */
         val PHONE_ONLY_TYPES = setOf(ItemType.VIDEO, ItemType.PDF, ItemType.LINK, ItemType.DRAWING)
-        /** Items whose contentUrl is a file of the app's (same set as MainViewModel). */
-        val MEDIA_TYPES = setOf(ItemType.PHOTO, ItemType.VIDEO, ItemType.AUDIO, ItemType.DRAWING, ItemType.PDF)
     }
 }

@@ -64,6 +64,7 @@ import com.project.paperclip.ui.lock.WidgetUnlockActivity
 import com.project.paperclip.ui.MainActivity
 import com.project.paperclip.util.FileStorageManager
 import com.project.paperclip.util.PdfPageDecoder
+import com.project.paperclip.util.RichText
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.async
@@ -189,7 +190,7 @@ private fun subtitleOf(item: ArchiveItem, converters: Converters): String? = whe
         .takeIf { it.isNotEmpty() }
         ?.let { list -> "${list.count { it.isChecked }}/${list.size}" }
     ItemType.LINK -> item.contentUrl?.let { runCatching { Uri.parse(it).host?.removePrefix("www.") }.getOrNull() }
-    else -> item.description?.lineSequence()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() }
+    else -> item.description?.let(RichText::strip)?.lineSequence()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() }
 }
 
 private suspend fun loadThumbnail(context: Context, item: ArchiveItem): Bitmap? {

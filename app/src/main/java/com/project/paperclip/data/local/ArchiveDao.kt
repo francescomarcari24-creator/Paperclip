@@ -36,30 +36,45 @@ interface ArchiveDao {
     @Query("SELECT * FROM archive_items WHERE id = :id")
     fun getItemWithDetailsFlow(id: Long): Flow<ArchiveItemWithDetails?>
 
-    /** Items with a reminder set, to (re)schedule their alarms. */
-    @Query("SELECT * FROM archive_items WHERE reminderMinutes IS NOT NULL")
+    /** Items with a reminder set, to (re)schedule their alarms. Items in the trash have none. */
+    @Query("SELECT * FROM archive_items WHERE reminderMinutes IS NOT NULL AND deletedAt IS NULL")
     suspend fun getItemsWithReminder(): List<ArchiveItem>
 
-    /** Every item, archived ones included: used by backup and P2P sync. */
+    /** Every item, archived and trashed ones included: used by backup and P2P sync. */
     @Query("SELECT * FROM archive_items")
     suspend fun getAllItems(): List<ArchiveItem>
 
     /** Pinned items still in the feed, in feed order: for the home screen widget. */
-    @Query("SELECT * FROM archive_items WHERE isPinned = 1 AND isArchived = 0 ORDER BY createdAt DESC")
+    @Query("SELECT * FROM archive_items WHERE isPinned = 1 AND isArchived = 0 AND deletedAt IS NULL ORDER BY createdAt DESC")
     suspend fun getPinnedItems(): List<ArchiveItem>
 
     /** Newest feed items that aren't pinned: the widget's second section. */
-    @Query("SELECT * FROM archive_items WHERE isPinned = 0 AND isArchived = 0 ORDER BY createdAt DESC LIMIT :limit")
+    @Query("SELECT * FROM archive_items WHERE isPinned = 0 AND isArchived = 0 AND deletedAt IS NULL ORDER BY createdAt DESC LIMIT :limit")
     suspend fun getRecentUnpinnedItems(limit: Int): List<ArchiveItem>
 
+    /** Saved links outside the trash: to warn about a link saved twice. */
+    @Query("SELECT * FROM archive_items WHERE itemType = 'LINK' AND deletedAt IS NULL")
+    suspend fun getLinkItems(): List<ArchiveItem>
+
     @Transaction
-    @Query("SELECT * FROM archive_items WHERE isArchived = 1 ORDER BY updatedAt DESC")
+    @Query("SELECT * FROM archive_items WHERE isArchived = 1 AND deletedAt IS NULL ORDER BY updatedAt DESC")
     fun getArchivedItemsWithDetailsFlow(): Flow<List<ArchiveItemWithDetails>>
 
     @Transaction
+    @Query("SELECT * FROM archive_items WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC")
+    fun getTrashedItemsWithDetailsFlow(): Flow<List<ArchiveItemWithDetails>>
+
+    /** Items in the trash since before [cutoff]: due for deletion. */
+    @Query("SELECT * FROM archive_items WHERE deletedAt IS NOT NULL AND deletedAt < :cutoff")
+    suspend fun getTrashedBefore(cutoff: Long): List<ArchiveItem>
+
+    @Query("UPDATE archive_items SET deletedAt = :deletedAt, updatedAt = :updatedAt WHERE id IN (:itemIds)")
+    suspend fun setDeletedForItems(itemIds: List<Long>, deletedAt: Long?, updatedAt: Long): Int
+
+    @Transaction
     @Query("""
-        SELECT * FROM archive_items 
-        WHERE isArchived = 0 
+        SELECT * FROM archive_items
+        WHERE isArchived = 0 AND deletedAt IS NULL
         AND (:type IS NULL OR itemType = :type)
         AND (:folderId IS NULL OR folderId = :folderId)
         AND (
@@ -75,10 +90,14 @@ interface ArchiveDao {
             title LIKE '%' || :query || '%' OR 
             description LIKE '%' || :query || '%' OR
             checklistJson LIKE '%' || :query || '%' OR
-            highlightsJson LIKE '%' || :query || '%'
+            highlightsJson LIKE '%' || :query || '%' OR
+            (itemType = 'LINK' AND contentUrl LIKE '%' || :query || '%') OR
+            id IN (SELECT itemId FROM item_content WHERE text LIKE '%' || :query || '%')
         )
         ORDER BY isPinned DESC, createdAt DESC
     """)
+    // The search also matches a link's URL and the text ContentIndexer extracted from PDFs,
+    // photos (OCR) and saved articles
     fun getFilteredItemsFlow(
         type: ItemType?,
         folderId: Long?,

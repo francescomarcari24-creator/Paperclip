@@ -19,6 +19,7 @@ import com.project.paperclip.data.local.PaperclipDatabase
 import com.project.paperclip.data.model.ArchiveItem
 import com.project.paperclip.data.repository.ArchiveRepository
 import com.project.paperclip.ui.MainActivity
+import com.project.paperclip.util.RichText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -33,9 +34,9 @@ class ReminderReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val repository = ArchiveRepository(PaperclipDatabase.getDatabase(context))
-                // Deleted item or reminder removed in the meantime: nothing to show
+                // Deleted or trashed item, or reminder removed in the meantime: nothing to show
                 val item = repository.getItemWithDetailsById(itemId)?.item ?: return@launch
-                if (item.reminderMinutes == null) return@launch
+                if (item.reminderMinutes == null || item.deletedAt != null) return@launch
                 showNotification(context, item)
                 if (item.reminderDays == 0) {
                     // One-off reminder: done, like an alarm clock that turns itself off
@@ -70,7 +71,7 @@ class ReminderReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val title = item.title.ifBlank { "Promemoria" }
-        val text = item.description?.takeIf { it.isNotBlank() } ?: "Promemoria da Paperclip"
+        val text = item.description?.takeIf { it.isNotBlank() }?.let(RichText::strip) ?: "Promemoria da Paperclip"
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)

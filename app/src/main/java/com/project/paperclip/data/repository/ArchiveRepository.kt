@@ -5,9 +5,11 @@ import com.project.paperclip.data.local.PaperclipDatabase
 import com.project.paperclip.data.model.ArchiveItem
 import com.project.paperclip.data.model.ArchiveItemWithDetails
 import com.project.paperclip.data.model.Folder
+import com.project.paperclip.data.model.ItemContent
 import com.project.paperclip.data.model.ItemTagCrossRef
 import com.project.paperclip.data.model.ItemType
 import com.project.paperclip.data.model.Tag
+import com.project.paperclip.util.LinkUrls
 import kotlinx.coroutines.flow.Flow
 
 class ArchiveRepository(
@@ -16,6 +18,7 @@ class ArchiveRepository(
     private val archiveDao = database.archiveDao()
     private val folderDao = database.folderDao()
     private val tagDao = database.tagDao()
+    private val contentDao = database.itemContentDao()
 
     fun getFilteredItemsFlow(
         type: ItemType? = null,
@@ -66,8 +69,34 @@ class ArchiveRepository(
         archiveDao.updateItem(item.copy(updatedAt = System.currentTimeMillis()))
     }
 
+    /** Deletes the item for good; its tag links and extracted content go with it (cascade). */
     suspend fun deleteItem(item: ArchiveItem) {
         archiveDao.deleteItem(item)
+    }
+
+    // Trash: deleting an item moves it here first, for ArchiveItem.TRASH_DAYS
+
+    fun getTrashedItemsFlow(): Flow<List<ArchiveItemWithDetails>> = archiveDao.getTrashedItemsWithDetailsFlow()
+
+    /** Moves the items to the trash, or out of it ([trashed] false). */
+    suspend fun setItemsTrashed(itemIds: Collection<Long>, trashed: Boolean) {
+        if (itemIds.isEmpty()) return
+        val now = System.currentTimeMillis()
+        archiveDao.setDeletedForItems(itemIds.toList(), if (trashed) now else null, now)
+    }
+
+    suspend fun getTrashedBefore(cutoff: Long): List<ArchiveItem> = archiveDao.getTrashedBefore(cutoff)
+
+    // Extracted content (ContentIndexer)
+
+    fun getItemContentFlow(itemId: Long): Flow<ItemContent?> = contentDao.getFlow(itemId)
+
+    suspend fun saveItemContent(content: ItemContent) = contentDao.upsert(content)
+
+    /** A saved link (outside the trash) to the same page as [url], other than the item [excludeId]. */
+    suspend fun findLinkDuplicate(url: String?, excludeId: Long = 0): ArchiveItem? {
+        val key = LinkUrls.normalize(url) ?: return null
+        return archiveDao.getLinkItems().firstOrNull { it.id != excludeId && LinkUrls.normalize(it.contentUrl) == key }
     }
 
     // Bulk operations on a multi-selection
@@ -78,7 +107,7 @@ class ArchiveRepository(
         archiveDao.setFolderForItems(itemIds.toList(), folderId, System.currentTimeMillis())
     }
 
-    /** Deletes the items in one transaction; their tag links go with them (cascade). */
+    /** Deletes the items for good in one transaction; their tag links go with them (cascade). */
     suspend fun deleteItems(items: List<ArchiveItem>) {
         if (items.isEmpty()) return
         archiveDao.deleteItems(items)
