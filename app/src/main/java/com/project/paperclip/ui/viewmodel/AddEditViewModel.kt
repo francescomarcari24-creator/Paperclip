@@ -1,6 +1,9 @@
 package com.project.paperclip.ui.viewmodel
 
 import android.net.Uri
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -37,6 +40,8 @@ class AddEditViewModel(
     val selectedTagIds = MutableStateFlow<List<Long>>(emptyList())
     val checklistItems = MutableStateFlow<List<ChecklistItem>>(emptyList())
     val audioDurationMs = MutableStateFlow<Long?>(null)
+    /** Behind the screen lock even in the unlocked app (`PrivateItems`). */
+    val isPrivate = MutableStateFlow(false)
 
     /** Strokes of the drawing editor, kept here so they survive rotation. */
     val drawingState = DrawingState()
@@ -63,6 +68,7 @@ class AddEditViewModel(
         selectedTagIds.value = emptyList()
         checklistItems.value = emptyList()
         audioDurationMs.value = null
+        isPrivate.value = false
         isLoading.value = false
         isSaving.value = false
         duplicateLink.value = null
@@ -87,6 +93,7 @@ class AddEditViewModel(
             selectedFolderId.value = item.folderId
             selectedTagIds.value = itemWithDetails.tags.map { it.id }
             audioDurationMs.value = item.audioDurationMs
+            isPrivate.value = item.isPrivate
             checklistItems.value = Converters().toChecklistItems(item.checklistJson)
         }
     }
@@ -125,6 +132,16 @@ class AddEditViewModel(
             contentUrl.value = fileStorageManager.saveUriToPrivateStorage(uri)
             isLoading.value = false
         }
+    }
+
+    /** A PDF from the document scanner: named after the time of the scan unless titled already. */
+    fun onDocumentScanned(uri: Uri) {
+        if (title.value.isBlank()) {
+            title.value = "Scansione · " + SimpleDateFormat("d MMM yyyy HH:mm", Locale.ITALIAN).format(Date())
+        }
+        // A previously scanned or chosen file not yet saved with the item is replaced
+        if (contentUrl.value != originalItem?.contentUrl) fileStorageManager.deleteFile(contentUrl.value)
+        onMediaSelected(uri, ItemType.PDF)
     }
 
     /**
@@ -277,6 +294,7 @@ class AddEditViewModel(
                 highlightsJson = base.highlightsJson.takeIf { contentUrl.value == base.contentUrl },
                 // Another page or document is something new to read
                 readAt = base.readAt.takeIf { contentUrl.value == base.contentUrl },
+                isPrivate = isPrivate.value,
                 updatedAt = now
             )
 

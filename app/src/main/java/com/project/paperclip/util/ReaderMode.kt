@@ -4,6 +4,7 @@ import android.content.Context
 import org.json.JSONObject
 import org.json.JSONTokener
 import org.jsoup.Jsoup
+import org.jsoup.safety.Safelist
 
 /**
  * Reader mode for the in-app browser: Mozilla's Readability (assets/readability) extracts the
@@ -80,6 +81,21 @@ object ReaderMode {
         )
     }.getOrNull()
 
+    /**
+     * The article with nothing that could run: only plain content markup is kept. Needed where
+     * the reader page has JavaScript on (the offline reader, for its highlights). [baseUrl]
+     * keeps relative links and images working. No pretty printing: highlights are anchored on
+     * text offsets, the same article must always give the same text.
+     */
+    fun scriptFree(article: Article, baseUrl: String): Article = article.copy(
+        content = Jsoup.clean(
+            article.content,
+            baseUrl,
+            Safelist.relaxed().addTags("figure", "figcaption", "hr").preserveRelativeLinks(true),
+            org.jsoup.nodes.Document.OutputSettings().prettyPrint(false)
+        )
+    )
+
     /** Text of the article without markup, for the search. */
     fun plainText(article: Article): String = article.title + "\n" + Jsoup.parse(article.content).text()
 
@@ -109,12 +125,16 @@ object ReaderMode {
                 figcaption { font-family: sans-serif; font-size: 0.8em; color: ${colors.secondaryText}; }
                 pre, code { white-space: pre-wrap; font-size: 0.85em; }
                 blockquote { margin: 16px 0; padding-left: 16px; border-left: 3px solid ${colors.secondaryText}; color: ${colors.secondaryText}; }
+                mark.pc-hl { color: #1B1B1B; border-radius: 2px; padding: 1px 0; }
+                mark.pc-note { border-bottom: 2px dashed #1B1B1B; }
             </style>
             </head>
             <body>
             <h1>${htmlEscape(article.title)}</h1>
             ${if (meta.isNotEmpty()) "<div class=\"meta\">${htmlEscape(meta)}</div>" else ""}
+            <div id="pc-article">
             ${article.content}
+            </div>
             </body>
             </html>
         """.trimIndent()

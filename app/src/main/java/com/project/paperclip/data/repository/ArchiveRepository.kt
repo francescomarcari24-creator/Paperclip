@@ -77,6 +77,16 @@ class ArchiveRepository(
 
     // Trash: deleting an item moves it here first, for ArchiveItem.TRASH_DAYS
 
+    fun getHighlightedItemsFlow(): Flow<List<ArchiveItem>> = archiveDao.getHighlightedItemsFlow()
+
+    fun getActiveItemsFlow(): Flow<List<ArchiveItem>> = archiveDao.getActiveItemsFlow()
+
+    /** Every item, archived and trashed ones included. */
+    suspend fun getAllItems(): List<ArchiveItem> = archiveDao.getAllItems()
+
+    /** Addresses of the saved links outside the trash. */
+    suspend fun getLinkUrls(): List<String> = archiveDao.getLinkItems().mapNotNull { it.contentUrl }
+
     fun getTrashedItemsFlow(): Flow<List<ArchiveItemWithDetails>> = archiveDao.getTrashedItemsWithDetailsFlow()
 
     /** Moves the items to the trash, or out of it ([trashed] false). */

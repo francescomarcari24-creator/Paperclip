@@ -181,9 +181,9 @@ class WearSyncService : WearableListenerService() {
     private suspend fun glance(): JSONObject {
         val checklist = repository.getFilteredItemsFlow().first()
             .map { it.item }
-            .firstOrNull { it.itemType == ItemType.CHECKLIST }
+            .firstOrNull { it.itemType == ItemType.CHECKLIST && !it.isPrivate }
         val now = System.currentTimeMillis()
-        val reminder = repository.getItemsWithReminder()
+        val reminder = repository.getItemsWithReminder().filterNot { it.isPrivate }
             .map { it to ReminderScheduler.nextTrigger(it.reminderMinutes!!, it.reminderDays, now) }
             .minByOrNull { it.second }
         return JSONObject()
@@ -223,7 +223,7 @@ class WearSyncService : WearableListenerService() {
         val items = JSONArray()
         // Same order as the phone feed: pinned first, newest first; archived items excluded
         repository.getFilteredItemsFlow().first()
-            .filter { it.item.itemType !in PHONE_ONLY_TYPES }
+            .filter { it.item.itemType !in PHONE_ONLY_TYPES && !it.item.isPrivate }
             .take(MAX_FEED_ITEMS)
             .forEach { details ->
                 val item = details.item
@@ -317,9 +317,9 @@ class WearSyncService : WearableListenerService() {
         return JSONObject().put("ok", true)
     }
 
-    /** The item if the watch may see it: phone-only types and trashed items are refused here too. */
+    /** The item if the watch may see it: phone-only types, trashed and private items are refused here too. */
     private suspend fun loadItem(id: Long): ArchiveItem? =
-        repository.getItemWithDetailsById(id)?.item?.takeIf { it.itemType !in PHONE_ONLY_TYPES && it.deletedAt == null }
+        repository.getItemWithDetailsById(id)?.item?.takeIf { it.itemType !in PHONE_ONLY_TYPES && it.deletedAt == null && !it.isPrivate }
 
     /** A short text the watch can show under the title. */
     private fun snippet(item: ArchiveItem): String? = when (item.itemType) {

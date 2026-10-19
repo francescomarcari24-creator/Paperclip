@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -190,6 +191,10 @@ fun FeedScreen(
     val visibleIds = remember(items) { items.map { it.item.id }.toSet() }
     val selection = remember(selectedIds, visibleIds) { selectedIds.filterTo(mutableSetOf()) { it in visibleIds } }
     val selectionMode = selection.isNotEmpty()
+    val resurfaced by viewModel.resurfaced.collectAsState()
+    // Only on the plain feed: under a search or a filter it would be in the way
+    val showResurfaced = resurfaced.isNotEmpty() && !selectionMode && searchQuery.isBlank() &&
+        selectedType == null && selectedFolderId == null
     var showMoveDialog by remember { mutableStateOf(false) }
     var showTagDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
@@ -388,6 +393,17 @@ fun FeedScreen(
                         contentPadding = PaddingValues(start = 6.dp, end = 6.dp, bottom = 88.dp, top = 4.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
+                        if (showResurfaced) {
+                            item(key = "resurface", span = StaggeredGridItemSpan.FullLine) {
+                                ResurfaceSection(
+                                    items = resurfaced,
+                                    onItemClick = onItemClick,
+                                    onDismiss = viewModel::dismissResurfaced,
+                                    onDismissAll = viewModel::dismissAllResurfaced,
+                                    modifier = Modifier.animateItem()
+                                )
+                            }
+                        }
                         items(
                             items = items,
                             key = { it.item.id }

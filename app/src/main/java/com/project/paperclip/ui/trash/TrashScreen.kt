@@ -52,6 +52,9 @@ import androidx.compose.ui.unit.dp
 import com.project.paperclip.data.model.ArchiveItem
 import com.project.paperclip.data.model.ItemType
 import com.project.paperclip.ui.components.AppTopBar
+import com.project.paperclip.ui.components.itemTypeIcon
+import com.project.paperclip.security.PrivateItems
+import androidx.compose.material.icons.filled.Lock
 import com.project.paperclip.ui.components.MicFilled
 import com.project.paperclip.ui.components.readableWidth
 import com.project.paperclip.ui.viewmodel.MainViewModel
@@ -66,6 +69,7 @@ fun TrashScreen(
 ) {
     val context = LocalContext.current
     val trashed by viewModel.trashedItems.collectAsState()
+    val privateUnlocked by PrivateItems.unlocked.collectAsState()
     var confirmEmpty by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<ArchiveItem?>(null) }
 
@@ -162,7 +166,7 @@ fun TrashScreen(
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
             title = { Text("Elimina definitivamente") },
-            text = { Text("'${item.title}' verrà eliminato per sempre. L'operazione non si può annullare.") },
+            text = { Text("'${if (item.isPrivate && !privateUnlocked) PRIVATE_TITLE else item.title}' verrà eliminato per sempre. L'operazione non si può annullare.") },
             confirmButton = {
                 TextButton(onClick = {
                     viewModel.deleteForever(listOf(item))
@@ -181,6 +185,7 @@ private fun TrashRow(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val hidden = item.isPrivate && !PrivateItems.unlocked.collectAsState().value
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -191,7 +196,7 @@ private fun TrashRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = typeIcon(item.itemType),
+                imageVector = if (hidden) Icons.Default.Lock else itemTypeIcon(item.itemType),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(24.dp)
@@ -199,7 +204,7 @@ private fun TrashRow(
             Spacer(modifier = Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = item.title,
+                    text = if (hidden) PRIVATE_TITLE else item.title,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -229,13 +234,6 @@ private fun daysLeftLabel(deletedAt: Long?): String {
     }
 }
 
-private fun typeIcon(type: ItemType): ImageVector = when (type) {
-    ItemType.LINK -> Icons.Default.Link
-    ItemType.PHOTO -> Icons.Default.PhotoCamera
-    ItemType.VIDEO -> Icons.Default.Videocam
-    ItemType.AUDIO -> MicFilled
-    ItemType.NOTE -> Icons.AutoMirrored.Filled.Notes
-    ItemType.CHECKLIST -> Icons.Default.Checklist
-    ItemType.DRAWING -> Icons.Default.Brush
-    ItemType.PDF -> Icons.Default.PictureAsPdf
-}
+
+/** Shown instead of a private item's title while private items are locked. */
+private const val PRIVATE_TITLE = "Elemento privato"

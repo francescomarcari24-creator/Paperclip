@@ -43,7 +43,10 @@ data class ArchiveItem(
     /** When the item was moved to the trash; null: not in the trash. Purged after [TRASH_DAYS]. */
     val deletedAt: Long? = null,
     /** When a link or PDF was opened or marked as read; null: still to read ("Da leggere"). */
-    val readAt: Long? = null
+    val readAt: Long? = null,
+    /** Shown only after the device's screen lock, even in the unlocked app; kept off watch, widget and notifications. */
+    @ColumnInfo(defaultValue = "0")
+    val isPrivate: Boolean = false
 ) {
     /** Links and PDFs are the things one saves to read later. */
     val hasReadState: Boolean get() = itemType == ItemType.LINK || itemType == ItemType.PDF

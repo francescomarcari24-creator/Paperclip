@@ -80,6 +80,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import com.project.paperclip.security.PrivateItems
+import com.project.paperclip.ui.scan.rememberDocumentScanner
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.project.paperclip.ui.components.AppTopBar
@@ -159,6 +167,7 @@ fun AddEditItemScreen(
     val isLoading by viewModel.isLoading.collectAsState()
     val isSaving by viewModel.isSaving.collectAsState()
     val duplicateLink by viewModel.duplicateLink.collectAsState()
+    val isPrivate by viewModel.isPrivate.collectAsState()
 
     var showAddChecklistDialog by remember { mutableStateOf(false) }
     var editingChecklistItem by remember { mutableStateOf<ChecklistItem?>(null) }
@@ -302,6 +311,8 @@ fun AddEditItemScreen(
         deniedMessage = "Permesso fotocamera necessario per scansionare il testo"
     ) { showTextScannerScreen = true }
 
+    val openDocumentScanner = rememberDocumentScanner { uri -> viewModel.onDocumentScanned(uri) }
+
     // Audio files: the formats Android plays (MP3, AAC/M4A, WAV, OGG/Opus, FLAC, AMR, 3GP, MIDI…).
     // Some providers label OGG and FLAC as application/*, so those types are listed too
     val audioScope = rememberCoroutineScope()
@@ -331,6 +342,7 @@ fun AddEditItemScreen(
             autoToolHandled = true
             when (initialType) {
                 ItemType.AUDIO -> openAudioFilePicker()
+                ItemType.PDF -> openDocumentScanner()
                 else -> openTextScanner()
             }
         }
@@ -555,6 +567,14 @@ fun AddEditItemScreen(
                                 subtitle = "Dai file del dispositivo",
                                 isPrimary = true,
                                 onClick = { pdfPickerLauncher.launch(arrayOf(PDF_MIME_TYPE)) }
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            MediaSourceCard(
+                                icon = Icons.Default.DocumentScanner,
+                                title = "Scansiona",
+                                subtitle = "Pagine di carta in un PDF",
+                                isPrimary = false,
+                                onClick = openDocumentScanner
                             )
                         }
 
@@ -899,6 +919,13 @@ fun AddEditItemScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            PrivateSwitch(
+                checked = isPrivate,
+                onCheckedChange = { viewModel.isPrivate.value = it }
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
             // Folder Selection Dropdown
             Text(
                 text = "Cartella",
@@ -1073,7 +1100,7 @@ fun AddEditItemScreen(
                         Text(
                             "Questo link è già nell'archivio" +
                                 (if (existing.isArchived) " storico" else "") +
-                                ": \"${existing.title}\". Vuoi salvarlo comunque?"
+                                (if (existing.isPrivate) " tra gli elementi privati" else ": \"${existing.title}\"") + ". Vuoi salvarlo comunque?"
                         )
                     },
                     confirmButton = {
@@ -1153,3 +1180,44 @@ private const val PDF_MIME_TYPE = "application/pdf"
 
 /** Audio formats for the file picker; OGG and FLAC are sometimes labelled as application types by providers. */
 private val AUDIO_MIME_TYPES = arrayOf("audio/*", "application/ogg", "application/x-flac", "application/flac")
+
+/** "Privato": the item shows only after the device's screen lock (`PrivateItems`). */
+@Composable
+private fun PrivateSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    val isProtected = remember { PrivateItems.isProtected(context) }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                if (checked) Icons.Default.Lock else Icons.Default.LockOpen,
+                contentDescription = null,
+                tint = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Privato", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = if (isProtected) {
+                        "Visibile solo dopo impronta o blocco schermo; non compare su orologio, widget e notifiche"
+                    } else {
+                        "Imposta un blocco schermo sul dispositivo per proteggerlo davvero"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            // The whole row toggles: the switch only shows the state
+            Switch(checked = checked, onCheckedChange = null)
+        }
+    }
+}

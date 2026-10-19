@@ -80,6 +80,50 @@ import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import com.project.paperclip.util.RichText
+import com.project.paperclip.security.PrivateItems
+import androidx.fragment.app.FragmentActivity
+import androidx.compose.material.icons.filled.Lock
+
+/** A private item while private items are locked: nothing of it shows; a tap asks to unlock. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PrivateCard(onClick: () -> Unit, onLongClick: (() -> Unit)?, isSelected: Boolean) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(6.dp)
+            .clip(CARD_SHAPE)
+            .then(
+                if (isSelected) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, CARD_SHAPE)
+                else Modifier
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        shape = CARD_SHAPE,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Default.Lock,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column {
+                Text("Elemento privato", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Tocca per sbloccare",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
 
 /** Minimum column width of the card boards: a single column on phones, 2-4 on tablets. */
 val FEED_COLUMN_MIN_WIDTH = 300.dp
@@ -110,6 +154,16 @@ fun FeedCard(
     val context = LocalContext.current
     val item = itemWithDetails.item
     var menuExpanded by remember { mutableStateOf(false) }
+
+    val privateUnlocked by PrivateItems.unlocked.collectAsState()
+    if (item.isPrivate && !privateUnlocked) {
+        PrivateCard(
+            onClick = { if (selectionMode) onCardClick() else (context as? FragmentActivity)?.let { PrivateItems.unlock(it) } },
+            onLongClick = onLongClick,
+            isSelected = isSelected
+        )
+        return
+    }
 
     // Clipped before the click handler, so the press ripple follows the rounded shape
     Card(

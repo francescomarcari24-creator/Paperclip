@@ -18,6 +18,8 @@ import com.project.paperclip.reminder.ReminderScheduler
 import com.project.paperclip.security.SecurityManager
 import com.project.paperclip.security.SecurityPreferences
 import com.project.paperclip.security.WidgetUnlock
+import com.project.paperclip.security.PrivateItems
+import com.project.paperclip.resurface.ResurfacePreferences
 import com.project.paperclip.ui.navigation.PaperclipAppNav
 import com.project.paperclip.ui.theme.PaperclipTheme
 import com.project.paperclip.ui.viewmodel.AddEditViewModel
@@ -44,6 +46,7 @@ class MainActivity : FragmentActivity() {
     private lateinit var audioPlayerManager: AudioPlayerManager
     private lateinit var securityPreferences: SecurityPreferences
     private lateinit var uiPreferences: UiPreferences
+    private lateinit var resurfacePreferences: ResurfacePreferences
     private lateinit var securityManager: SecurityManager
     private lateinit var backupManager: BackupManager
     private lateinit var p2pSyncManager: P2PSyncManager
@@ -56,7 +59,7 @@ class MainActivity : FragmentActivity() {
     private val pendingAddType = MutableStateFlow<String?>(null)
 
     private val mainViewModel: MainViewModel by viewModels {
-        MainViewModel.Factory(repository, fileStorageManager, uiPreferences, reminderScheduler)
+        MainViewModel.Factory(repository, fileStorageManager, uiPreferences, resurfacePreferences, reminderScheduler)
     }
 
     private val addEditViewModel: AddEditViewModel by viewModels {
@@ -108,6 +111,7 @@ class MainActivity : FragmentActivity() {
         audioPlayerManager = AudioPlayerManager(applicationContext)
         securityPreferences = SecurityPreferences(applicationContext)
         uiPreferences = UiPreferences(applicationContext)
+        resurfacePreferences = ResurfacePreferences(applicationContext)
         securityManager = SecurityManager(applicationContext)
         backupManager = BackupManager(applicationContext, database)
         p2pSyncManager = P2PSyncManager(applicationContext, database)
@@ -210,6 +214,7 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
         securityManager.onAppBackgrounded()
+        PrivateItems.lock()
     }
 
     override fun onDestroy() {
@@ -223,5 +228,7 @@ class MainActivity : FragmentActivity() {
         const val EXTRA_WIDGET_ADD = "com.project.paperclip.extra.WIDGET_ADD"
         /** [EXTRA_WIDGET_ADD] value that opens the type selection instead. */
         const val WIDGET_ADD_ANY = "ANY"
+        /** [EXTRA_WIDGET_ADD] value from the launcher shortcut: a PDF from the document scanner. */
+        const val ADD_SCAN = "SCAN"
     }
 }

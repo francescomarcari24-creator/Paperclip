@@ -3,4 +3,10 @@
     <!-- Widget picker descriptions: the system only takes string resources here -->
     <string name="widget_quick_add_description">Nota, checklist, foto e audio con un tocco</string>
     <string name="widget_pinned_description">Gli elementi fissati e i più recenti, sempre a portata di mano</string>
+    <!-- Launcher shortcuts (xml/shortcuts.xml) and the Quick Settings tile: resources only here too -->
+    <string name="shortcut_note">Nuova nota</string>
+    <string name="shortcut_checklist">Nuova checklist</string>
+    <string name="shortcut_photo">Scatta foto</string>
+    <string name="shortcut_scan">Scansiona documento</string>
+    <string name="tile_quick_add">Paperclip</string>
 </resources>

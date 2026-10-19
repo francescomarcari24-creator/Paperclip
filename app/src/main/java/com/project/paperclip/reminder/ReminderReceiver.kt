@@ -76,8 +76,10 @@ class ReminderReceiver : BroadcastReceiver() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val title = item.title.ifBlank { "Promemoria" }
-        val text = item.description?.takeIf { it.isNotBlank() }?.let(RichText::strip) ?: "Promemoria da Paperclip"
+        // A private item says nothing of itself: notifications also reach the watch and the lock screen
+        val title = if (item.isPrivate) "Promemoria privato" else item.title.ifBlank { "Promemoria" }
+        val text = if (item.isPrivate) "Apri Paperclip per vederlo"
+            else item.description?.takeIf { it.isNotBlank() }?.let(RichText::strip) ?: "Promemoria da Paperclip"
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)

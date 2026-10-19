@@ -13,6 +13,12 @@ import com.project.paperclip.data.model.ArchiveItemWithDetails
 import com.project.paperclip.data.model.Folder
 import com.project.paperclip.data.model.FolderTree
 import com.project.paperclip.data.model.PdfHighlight
+import com.project.paperclip.data.model.ArticleHighlight
+import com.project.paperclip.security.PrivateItems
+import com.project.paperclip.resurface.ResurfacePreferences
+import com.project.paperclip.resurface.ResurfaceSettings
+import java.time.LocalDate
+import kotlinx.coroutines.flow.filterNotNull
 import com.project.paperclip.data.model.ItemType
 import com.project.paperclip.data.model.Tag
 import com.project.paperclip.data.repository.ArchiveRepository
@@ -37,6 +43,7 @@ class MainViewModel(
     private val repository: ArchiveRepository,
     private val fileStorageManager: FileStorageManager,
     private val uiPreferences: UiPreferences,
+    private val resurfacePreferences: ResurfacePreferences,
     private val reminderScheduler: ReminderScheduler
 ) : ViewModel() {
 
@@ -76,6 +83,39 @@ class MainViewModel(
         viewModelScope.launch { uiPreferences.setAccentColor(color) }
     }
 
+    // "Riscopri": a few old items at the top of the feed, picked once a day (ResurfacePreferences)
+
+    val resurfaceSettings: StateFlow<ResurfaceSettings> = resurfacePreferences.settingsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ResurfaceSettings())
+
+    private val activeItems = repository.getActiveItemsFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /** Today's picks still to look at; empty when Riscopri is off. */
+    val resurfaced: StateFlow<List<ArchiveItem>> =
+        combine(resurfacePreferences.settingsFlow, resurfacePreferences.dayFlow, activeItems.filterNotNull()) { settings, day, items ->
+            if (!settings.enabled) return@combine emptyList()
+            if (day.day != LocalDate.now().toEpochDay()) {
+                resurfacePreferences.ensureToday(settings, items)
+                return@combine emptyList()
+            }
+            val byId = items.associateBy { it.id }
+            // Gone since, or made private: dropped from the card
+            day.visibleIds.mapNotNull { byId[it] }.filter { !it.isPrivate }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun setResurfaceSettings(settings: ResurfaceSettings) {
+        viewModelScope.launch { resurfacePreferences.setSettings(settings) }
+    }
+
+    fun dismissResurfaced(itemId: Long) {
+        viewModelScope.launch { resurfacePreferences.dismiss(itemId) }
+    }
+
+    fun dismissAllResurfaced() {
+        viewModelScope.launch { resurfacePreferences.dismissAll() }
+    }
+
     val folders: StateFlow<List<Folder>> = repository.getAllFoldersFlow()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -97,14 +137,28 @@ class MainViewModel(
             FeedFilter(type, folderIds, query, tagIds.filterTo(mutableSetOf()) { it in existingTagIds })
         }
             .distinctUntilChanged()
-            .flatMapLatest { f -> repository.getFilteredItemsFlow(f.type, f.folderIds, f.query, f.tagIds) }
-            .combine(combine(pinnedOnly, unreadOnly, sortOrder) { pinned, unread, order -> Triple(pinned, unread, order) }) { list, (onlyPinned, onlyUnread, order) ->
+            .flatMapLatest { f ->
+                repository.getFilteredItemsFlow(f.type, f.folderIds, f.query, f.tagIds)
+                    // Locked private items show only as placeholders in the plain feed: a filter
+                    // or search they match would tell something about them
+                    .combine(PrivateItems.unlocked) { list, unlocked ->
+                        if (unlocked || !f.narrows) list else list.filterNot { it.item.isPrivate }
+                    }
+            }
+            .combine(combine(pinnedOnly, unreadOnly, sortOrder, PrivateItems.unlocked, ::FeedView)) { list, view ->
+                val (onlyPinned, onlyUnread, order, unlocked) = view
                 list.filter { (!onlyPinned || it.item.isPinned) && (!onlyUnread || it.item.isUnread) }
+                    .filter { unlocked || !it.item.isPrivate || !(onlyPinned || onlyUnread) }
                     .sortedWith(compareByDescending<ArchiveItemWithDetails> { it.item.isPinned }.then(order.comparator()))
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val trashedItems: StateFlow<List<ArchiveItemWithDetails>> = repository.getTrashedItemsFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Links and PDFs with highlights, newest change first: the "Evidenziazioni" screen. */
+    val highlightedItems: StateFlow<List<ArchiveItem>> = repository.getHighlightedItemsFlow()
+        .combine(PrivateItems.unlocked) { list, unlocked -> if (unlocked) list else list.filterNot { it.isPrivate } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun toggleTagFilter(tagId: Long) {
@@ -204,6 +258,16 @@ class MainViewModel(
         }
     }
 
+    /** Replaces the highlights of a link's offline copy, like [savePdfHighlights]. */
+    fun saveArticleHighlights(itemId: Long, highlights: List<ArticleHighlight>) {
+        viewModelScope.launch {
+            highlightsMutex.withLock {
+                val item = repository.getItemWithDetailsById(itemId)?.item ?: return@withLock
+                repository.updateItem(item.copy(highlightsJson = ArticleHighlight.toJson(highlights)))
+            }
+        }
+    }
+
     // Multi-selection in the feed: kept here so it survives rotation
 
     val selectedItemIds = MutableStateFlow<Set<Long>>(emptySet())
@@ -275,11 +339,12 @@ class MainViewModel(
         private val repository: ArchiveRepository,
         private val fileStorageManager: FileStorageManager,
         private val uiPreferences: UiPreferences,
+        private val resurfacePreferences: ResurfacePreferences,
         private val reminderScheduler: ReminderScheduler
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return MainViewModel(repository, fileStorageManager, uiPreferences, reminderScheduler) as T
+            return MainViewModel(repository, fileStorageManager, uiPreferences, resurfacePreferences, reminderScheduler) as T
         }
     }
 
@@ -288,7 +353,12 @@ class MainViewModel(
         val folderIds: Set<Long>,
         val query: String,
         val tagIds: Set<Long>
-    )
+    ) {
+        /** Anything that narrows the feed down. */
+        val narrows: Boolean get() = type != null || folderIds.isNotEmpty() || query.isNotBlank() || tagIds.isNotEmpty()
+    }
+
+    private data class FeedView(val pinnedOnly: Boolean, val unreadOnly: Boolean, val order: SortOrder, val privateUnlocked: Boolean)
 
     private companion object {
         val MEDIA_TYPES = setOf(ItemType.PHOTO, ItemType.VIDEO, ItemType.AUDIO, ItemType.DRAWING, ItemType.PDF)

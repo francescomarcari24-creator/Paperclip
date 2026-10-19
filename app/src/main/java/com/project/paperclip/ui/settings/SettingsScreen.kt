@@ -14,6 +14,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BorderColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.project.paperclip.resurface.ResurfaceSettings
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Fingerprint
@@ -72,7 +75,10 @@ fun SettingsScreen(
     onExportBackupClick: () -> Unit,
     onImportBackupClick: () -> Unit,
     onOpenP2PSyncClick: () -> Unit,
-    onOpenTrashClick: () -> Unit
+    onOpenTrashClick: () -> Unit,
+    onOpenHighlightsClick: () -> Unit,
+    resurfaceSettings: ResurfaceSettings,
+    onResurfaceSettingsChange: (ResurfaceSettings) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val isLockEnabled by securityPreferences.isLockEnabledFlow.collectAsState(initial = false)
@@ -292,6 +298,23 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            ImportCard()
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            ResurfaceSettingsCard(resurfaceSettings, onResurfaceSettingsChange)
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            SettingsLinkCard(
+                icon = Icons.Default.BorderColor,
+                title = "Evidenziazioni",
+                text = "Tutti i passaggi evidenziati negli articoli salvati e nei PDF, con le note.",
+                onClick = onOpenHighlightsClick
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
             Card(
                 onClick = onOpenTrashClick,
                 modifier = Modifier.fillMaxWidth(),
@@ -411,3 +434,35 @@ private val LOCK_TIMEOUT_OPTIONS = listOf(
     60L to "Dopo 1 minuto",
     300L to "Dopo 5 minuti"
 )
+
+/** A settings entry that opens another screen. */
+@Composable
+internal fun SettingsLinkCard(icon: ImageVector, title: String, text: String, onClick: () -> Unit) {
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp)
+            )
+            Spacer(modifier = Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}

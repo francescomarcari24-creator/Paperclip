@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long press on the launcher icon. Each opens MainActivity with EXTRA_WIDGET_ADD, like the
+     quick add widget's buttons; minSdk 26 has adaptive icons, so mipmap-anydpi-v26 covers all -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="add_note"
+        android:enabled="true"
+        android:icon="@mipmap/ic_shortcut_note"
+        android:shortcutShortLabel="@string/shortcut_note">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.project.paperclip"
+            android:targetClass="com.project.paperclip.ui.MainActivity">
+            <extra android:name="com.project.paperclip.extra.WIDGET_ADD" android:value="NOTE" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="add_checklist"
+        android:enabled="true"
+        android:icon="@mipmap/ic_shortcut_checklist"
+        android:shortcutShortLabel="@string/shortcut_checklist">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.project.paperclip"
+            android:targetClass="com.project.paperclip.ui.MainActivity">
+            <extra android:name="com.project.paperclip.extra.WIDGET_ADD" android:value="CHECKLIST" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="add_photo"
+        android:enabled="true"
+        android:icon="@mipmap/ic_shortcut_photo"
+        android:shortcutShortLabel="@string/shortcut_photo">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.project.paperclip"
+            android:targetClass="com.project.paperclip.ui.MainActivity">
+            <extra android:name="com.project.paperclip.extra.WIDGET_ADD" android:value="PHOTO" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="scan_document"
+        android:enabled="true"
+        android:icon="@mipmap/ic_shortcut_scan"
+        android:shortcutShortLabel="@string/shortcut_scan">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.project.paperclip"
+            android:targetClass="com.project.paperclip.ui.MainActivity">
+            <extra android:name="com.project.paperclip.extra.WIDGET_ADD" android:value="SCAN" />
+        </intent>
+    </shortcut>
+</shortcuts>

@@ -144,6 +144,7 @@ dependencies {
 
     // OCR (on-device, bundled Latin model)
     implementation(libs.mlkit.text.recognition)
+    implementation(libs.mlkit.document.scanner)
     implementation(libs.androidx.work.runtime)
 
     testImplementation(libs.junit)

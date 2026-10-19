@@ -20,6 +20,10 @@ import com.project.paperclip.util.FileStorageManager
 import com.project.paperclip.util.ReaderMode
 import com.project.paperclip.util.SocialEmbed
 import com.project.paperclip.util.TextScanner
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
@@ -155,13 +159,41 @@ class ContentIndexWorker(context: Context, params: WorkerParameters) : Coroutine
         }
     }
 
-    private suspend fun pdfText(path: String): String? = withContext(Dispatchers.IO) {
-        val file = FileStorageManager.resolveMediaFile(applicationContext, path) ?: return@withContext null
-        PDFBoxResourceLoader.init(applicationContext)
-        PDDocument.load(file).use { document ->
-            val stripper = PDFTextStripper().apply { endPage = minOf(document.numberOfPages, MAX_PDF_PAGES) }
-            with(ContentIndexer) { stripper.getText(document).forSearch() }
+    /** The PDF's text layer; a scan has none, so its pages are read with OCR instead. */
+    private suspend fun pdfText(path: String): String? {
+        val file = FileStorageManager.resolveMediaFile(applicationContext, path) ?: return null
+        val text = withContext(Dispatchers.IO) {
+            PDFBoxResourceLoader.init(applicationContext)
+            PDDocument.load(file).use { document ->
+                val stripper = PDFTextStripper().apply { endPage = minOf(document.numberOfPages, MAX_PDF_PAGES) }
+                with(ContentIndexer) { stripper.getText(document).forSearch() }
+            }
         }
+        return text ?: scannedPdfText(file)
+    }
+
+    /** OCR of the first [MAX_OCR_PAGES] pages, rendered on white like paper. */
+    private suspend fun scannedPdfText(file: java.io.File): String? {
+        val pages = mutableListOf<String>()
+        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+            PdfRenderer(fd).use { renderer ->
+                for (index in 0 until minOf(renderer.pageCount, MAX_OCR_PAGES)) {
+                    val bitmap = renderer.openPage(index).use { page ->
+                        val scale = OCR_PAGE_WIDTH.toFloat() / page.width
+                        Bitmap.createBitmap(OCR_PAGE_WIDTH, (page.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888).also {
+                            it.eraseColor(Color.WHITE)
+                            page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        }
+                    }
+                    try {
+                        pages += TextScanner.recognize(bitmap)
+                    } finally {
+                        bitmap.recycle()
+                    }
+                }
+            }
+        }
+        return with(ContentIndexer) { pages.joinToString("\n").forSearch() }
     }
 
     private suspend fun photoText(path: String): String? {
@@ -178,5 +210,8 @@ class ContentIndexWorker(context: Context, params: WorkerParameters) : Coroutine
         const val MAX_ATTEMPTS = 3
         const val RETRY_AFTER_MS = 6 * 60 * 60 * 1000L
         const val MAX_PDF_PAGES = 300
+        const val MAX_OCR_PAGES = 20
+        /** Pixels across a page for OCR: an A4 page at about 190 dpi. */
+        const val OCR_PAGE_WIDTH = 1600
     }
 }

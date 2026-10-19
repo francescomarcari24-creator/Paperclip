@@ -53,7 +53,7 @@ data class ItemTypeOption(
     val title: String,
     val subtitle: String,
     val icon: ImageVector,
-    /** Opens the entry's tool right away: the text scanner for a note, the file picker for audio. */
+    /** Opens the entry's tool right away: the text scanner for a note, the file picker for audio, the document scanner for a PDF. */
     val openTool: Boolean = false
 )
 
@@ -113,6 +113,13 @@ fun ItemTypeSelectionScreen(
             title = "Documento PDF",
             subtitle = "Archivia un PDF dai file del dispositivo e leggilo nell'app",
             icon = Icons.Default.PictureAsPdf
+        ),
+        ItemTypeOption(
+            type = ItemType.PDF,
+            title = "Scansiona Documento",
+            subtitle = "Fotografa pagine di carta: ritagliate da sole e unite in un PDF",
+            icon = Icons.Default.DocumentScanner,
+            openTool = true
         ),
         ItemTypeOption(
             type = ItemType.CHECKLIST,

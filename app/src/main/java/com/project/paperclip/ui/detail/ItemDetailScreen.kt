@@ -122,6 +122,12 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.ui.text.AnnotatedString
 import com.project.paperclip.content.ContentIndexer
 import com.project.paperclip.ui.reader.OfflineReaderScreen
+import com.project.paperclip.security.PrivateItems
+import androidx.compose.runtime.LaunchedEffect
+import androidx.fragment.app.FragmentActivity
+import androidx.compose.material.icons.filled.Lock
+import com.project.paperclip.ui.reader.ArticleHighlightRow
+import com.project.paperclip.data.model.ArticleHighlight
 import com.project.paperclip.util.LinkUrls
 import com.project.paperclip.util.ReaderMode
 import com.project.paperclip.util.RichText
@@ -171,7 +177,11 @@ fun ItemDetailScreen(
         currentItem?.let(mainViewModel::markOpened)
     }
 
-    fun openOffline() {
+    var offlineScrollTo by remember { mutableStateOf<String?>(null) }
+
+    /** [highlightId]: a highlight to show, from the list under the link. */
+    fun openOffline(highlightId: String? = null) {
+        offlineScrollTo = highlightId
         showOfflineReader = true
         currentItem?.let(mainViewModel::markOpened)
     }
@@ -244,6 +254,13 @@ fun ItemDetailScreen(
         )
     }
 
+    // A private item asks for the screen lock first, also when opened from a notification or the widget
+    val privateUnlocked by PrivateItems.unlocked.collectAsState()
+    if (currentItem?.isPrivate == true && !privateUnlocked) {
+        PrivateGate(onBackClick)
+        return
+    }
+
     if (showPdfViewer && !currentItem?.contentUrl.isNullOrEmpty()) {
         PdfViewerScreen(
             pdfPath = currentItem.contentUrl,
@@ -260,7 +277,10 @@ fun ItemDetailScreen(
         OfflineReaderScreen(
             article = offlineArticle,
             url = currentItem?.contentUrl,
-            onBackClick = { showOfflineReader = false }
+            highlights = remember(currentItem?.highlightsJson) { ArticleHighlight.fromJson(currentItem?.highlightsJson) },
+            onHighlightsChange = { list -> currentItem?.let { mainViewModel.saveArticleHighlights(it.id, list) } },
+            onBackClick = { showOfflineReader = false },
+            scrollToHighlight = offlineScrollTo
         )
         return
     }
@@ -506,9 +526,10 @@ fun ItemDetailScreen(
                                 LinkActions(
                                     url = item.contentUrl,
                                     onOpenInApp = ::openInApp,
-                                    onOpenOffline = if (offlineArticle != null) ::openOffline else null,
+                                    onOpenOffline = if (offlineArticle != null) ({ openOffline() }) else null,
                                     onOpenedExternally = { mainViewModel.markOpened(item) }
                                 )
+                                if (offlineArticle != null) ArticleHighlightList(item, onOpen = { openOffline(it) })
                             }
                             if (item.itemType == ItemType.PDF) {
                                 Spacer(modifier = Modifier.height(20.dp))
@@ -583,9 +604,10 @@ fun ItemDetailScreen(
                                 LinkActions(
                                     url = item.contentUrl,
                                     onOpenInApp = ::openInApp,
-                                    onOpenOffline = if (offlineArticle != null) ::openOffline else null,
+                                    onOpenOffline = if (offlineArticle != null) ({ openOffline() }) else null,
                                     onOpenedExternally = { mainViewModel.markOpened(item) }
                                 )
+                                if (offlineArticle != null) ArticleHighlightList(item, onOpen = { openOffline(it) })
                             }
 
                             ItemType.PHOTO -> {
@@ -1015,6 +1037,58 @@ private fun PdfActions(item: ArchiveItem, onOpenPage: (Int) -> Unit) {
             highlights = highlights,
             onDismiss = { showExportDialog = false }
         )
+    }
+}
+
+/** Stands in for a private item until the screen lock is passed; asks for it right away. */
+@Composable
+private fun PrivateGate(onBackClick: () -> Unit) {
+    val activity = LocalContext.current as? FragmentActivity
+    LaunchedEffect(Unit) { activity?.let { PrivateItems.unlock(it) } }
+    Scaffold(
+        topBar = {
+            AppTopBar(
+                title = { Text("Elemento privato") },
+                navigationIcon = {
+                    IconButton(onClick = onBackClick) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Indietro")
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
+            Spacer(modifier = Modifier.height(16.dp))
+            Text("Questo elemento è privato", style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(onClick = { activity?.let { PrivateItems.unlock(it) } }) { Text("Sblocca") }
+        }
+    }
+}
+
+/** The highlights of a link's offline copy, under its buttons; tapping one opens the reader on it. */
+@Composable
+private fun ArticleHighlightList(item: ArchiveItem, onOpen: (String) -> Unit) {
+    val highlights = remember(item.highlightsJson) { ArticleHighlight.sorted(ArticleHighlight.fromJson(item.highlightsJson)) }
+    if (highlights.isEmpty()) return
+    Spacer(modifier = Modifier.height(24.dp))
+    Text(
+        text = "Evidenziazioni (${highlights.size})",
+        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+    )
+    Spacer(modifier = Modifier.height(8.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        highlights.forEach { highlight ->
+            ArticleHighlightRow(highlight, onClick = { onOpen(highlight.id) })
+        }
     }
 }
 

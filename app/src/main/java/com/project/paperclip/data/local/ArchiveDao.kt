@@ -45,11 +45,11 @@ interface ArchiveDao {
     suspend fun getAllItems(): List<ArchiveItem>
 
     /** Pinned items still in the feed, in feed order: for the home screen widget. */
-    @Query("SELECT * FROM archive_items WHERE isPinned = 1 AND isArchived = 0 AND deletedAt IS NULL ORDER BY createdAt DESC")
+    @Query("SELECT * FROM archive_items WHERE isPinned = 1 AND isArchived = 0 AND deletedAt IS NULL AND isPrivate = 0 ORDER BY createdAt DESC")
     suspend fun getPinnedItems(): List<ArchiveItem>
 
     /** Newest feed items that aren't pinned: the widget's second section. */
-    @Query("SELECT * FROM archive_items WHERE isPinned = 0 AND isArchived = 0 AND deletedAt IS NULL ORDER BY createdAt DESC LIMIT :limit")
+    @Query("SELECT * FROM archive_items WHERE isPinned = 0 AND isArchived = 0 AND deletedAt IS NULL AND isPrivate = 0 ORDER BY createdAt DESC LIMIT :limit")
     suspend fun getRecentUnpinnedItems(limit: Int): List<ArchiveItem>
 
     /** Saved links outside the trash: to warn about a link saved twice. */
@@ -63,6 +63,14 @@ interface ArchiveDao {
     @Transaction
     @Query("SELECT * FROM archive_items WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC")
     fun getTrashedItemsWithDetailsFlow(): Flow<List<ArchiveItemWithDetails>>
+
+    /** Items outside the trash, archived ones included: the candidates of "Riscopri". */
+    @Query("SELECT * FROM archive_items WHERE deletedAt IS NULL")
+    fun getActiveItemsFlow(): Flow<List<ArchiveItem>>
+
+    /** Links and PDFs with highlights, outside the trash: for the "Evidenziazioni" screen. */
+    @Query("SELECT * FROM archive_items WHERE highlightsJson IS NOT NULL AND deletedAt IS NULL ORDER BY updatedAt DESC")
+    fun getHighlightedItemsFlow(): Flow<List<ArchiveItem>>
 
     /** Items in the trash since before [cutoff]: due for deletion. */
     @Query("SELECT * FROM archive_items WHERE deletedAt IS NOT NULL AND deletedAt < :cutoff")

@@ -292,7 +292,7 @@ fun ShareSaveSheet(
                     ) {
                         Text(
                             text = "Già nell'archivio" + (if (existing.isArchived) " storico" else "") +
-                                ": \"${existing.title}\"",
+                                (if (existing.isPrivate) " tra gli elementi privati" else ": \"${existing.title}\""),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                             modifier = Modifier.padding(12.dp)

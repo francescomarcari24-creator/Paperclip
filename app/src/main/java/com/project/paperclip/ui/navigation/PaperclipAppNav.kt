@@ -38,6 +38,8 @@ import com.project.paperclip.ui.selection.ItemTypeSelectionScreen
 import com.project.paperclip.ui.settings.SettingsScreen
 import com.project.paperclip.ui.sync.P2PSyncScreen
 import com.project.paperclip.ui.trash.TrashScreen
+import com.project.paperclip.ui.highlights.HighlightsScreen
+import com.project.paperclip.ui.MainActivity
 import com.project.paperclip.ui.viewmodel.AddEditViewModel
 import com.project.paperclip.ui.viewmodel.MainViewModel
 import com.project.paperclip.util.AudioPlayerManager
@@ -55,6 +57,7 @@ object Destinations {
     const val SETTINGS = "settings"
     const val P2P_SYNC = "p2p_sync"
     const val TRASH = "trash"
+    const val HIGHLIGHTS = "highlights"
 
     fun detailRoute(itemId: Long) = "detail/$itemId"
     /** [capture]: a new photo or audio item opens straight on the in-app camera or recorder. */
@@ -137,7 +140,12 @@ fun PaperclipAppNav(
             navController.visibleEntries.first { entries -> entries.none { it.destination.route == Destinations.ADD_EDIT } }
         }
         val type = ItemType.entries.firstOrNull { it.name == addType }
-        if (type == null) {
+        if (addType == MainActivity.ADD_SCAN) {
+            // The launcher shortcut: a new PDF, straight on the document scanner
+            addEditViewModel.loadItem(0)
+            addEditViewModel.itemType.value = ItemType.PDF
+            navController.navigate(Destinations.addEditRoute(0, ItemType.PDF.name, tool = true))
+        } else if (type == null) {
             navController.navigate(Destinations.TYPE_SELECTION) { launchSingleTop = true }
         } else {
             addEditViewModel.loadItem(0)
@@ -317,6 +325,7 @@ fun PaperclipAppNav(
         composable(Destinations.SETTINGS) {
             val themeMode by mainViewModel.themeMode.collectAsState()
             val accentColor by mainViewModel.accentColor.collectAsState()
+            val resurfaceSettings by mainViewModel.resurfaceSettings.collectAsState()
             SettingsScreen(
                 themeMode = themeMode ?: ThemeMode.SYSTEM,
                 onThemeModeChange = mainViewModel::setThemeMode,
@@ -330,7 +339,18 @@ fun PaperclipAppNav(
                 onOpenP2PSyncClick = {
                     navController.navigate(Destinations.P2P_SYNC)
                 },
-                onOpenTrashClick = { navController.navigate(Destinations.TRASH) }
+                onOpenTrashClick = { navController.navigate(Destinations.TRASH) },
+                onOpenHighlightsClick = { navController.navigate(Destinations.HIGHLIGHTS) },
+                resurfaceSettings = resurfaceSettings,
+                onResurfaceSettingsChange = mainViewModel::setResurfaceSettings
+            )
+        }
+
+        composable(Destinations.HIGHLIGHTS) {
+            HighlightsScreen(
+                viewModel = mainViewModel,
+                onBackClick = { navController.popBackStack() },
+                onItemClick = { itemId -> navController.navigate(Destinations.detailRoute(itemId)) }
             )
         }
 
