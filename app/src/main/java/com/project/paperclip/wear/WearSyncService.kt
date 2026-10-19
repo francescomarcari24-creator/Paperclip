@@ -55,6 +55,7 @@ class WearSyncService : WearableListenerService() {
                         PATH_ITEM -> item(body.getLong("id"))
                         PATH_ADD -> add(body)
                         PATH_UPDATE -> update(body)
+                        PATH_GLANCE -> glance()
                         else -> JSONObject().put("error", "unknown path")
                     }
                 }
@@ -71,6 +72,10 @@ class WearSyncService : WearableListenerService() {
      * is written into the media folder; the item is created once the whole file has arrived.
      */
     override fun onChannelOpened(channel: ChannelClient.Channel) {
+        if (channel.path.startsWith(PATH_PLAY_PREFIX)) {
+            sendRecording(channel)
+            return
+        }
         if (!channel.path.startsWith(PATH_AUDIO_PREFIX)) return
         val file = FileStorageManager(applicationContext).createAudioOutputFile()
         pendingAudio[channel.key()] = file
@@ -102,6 +107,57 @@ class WearSyncService : WearableListenerService() {
     }
 
     private fun ChannelClient.Channel.key() = "$nodeId$path"
+
+    /**
+     * An audio item the watch wants to play: the file goes back on the channel the watch opened
+     * ("/paperclip/play/[trusted/]<id>"). Closed empty when it may not be shared.
+     */
+    private fun sendRecording(channel: ChannelClient.Channel) {
+        val channelClient = Wearable.getChannelClient(applicationContext)
+        scope.launch {
+            val request = channel.path.removePrefix(PATH_PLAY_PREFIX)
+            val trusted = request.startsWith(AUDIO_TRUSTED_SEGMENT)
+            val file = request.removePrefix(AUDIO_TRUSTED_SEGMENT).toLongOrNull()
+                ?.takeIf { isAllowed(channel.nodeId, trusted) }
+                ?.let { loadItem(it) }
+                ?.takeIf { it.itemType == ItemType.AUDIO }
+                ?.contentUrl
+                ?.let { FileStorageManager.resolveMediaFile(applicationContext, it) }
+            if (file == null) {
+                channelClient.close(channel)
+            } else {
+                // The channel closes itself once the whole file is sent
+                channelClient.sendFile(channel, Uri.fromFile(file))
+            }
+        }
+    }
+
+    /**
+     * What the watch face shows (Complications in `:wear`): the checklist on top of the feed
+     * (pinned first) with its progress, and the next reminder to fire.
+     */
+    private suspend fun glance(): JSONObject {
+        val checklist = repository.getFilteredItemsFlow().first()
+            .map { it.item }
+            .firstOrNull { it.itemType == ItemType.CHECKLIST }
+        val now = System.currentTimeMillis()
+        val reminder = repository.getItemsWithReminder()
+            .map { it to ReminderScheduler.nextTrigger(it.reminderMinutes!!, it.reminderDays, now) }
+            .minByOrNull { it.second }
+        return JSONObject()
+            .put("locked", false)
+            .put("checklist", checklist?.let { item ->
+                val entries = converters.toChecklistItems(item.checklistJson)
+                JSONObject()
+                    .put("id", item.id)
+                    .put("title", item.title)
+                    .put("done", entries.count { it.isChecked })
+                    .put("total", entries.size)
+            } ?: JSONObject.NULL)
+            .put("reminder", reminder?.let { (item, at) ->
+                JSONObject().put("id", item.id).put("title", item.title).put("at", at)
+            } ?: JSONObject.NULL)
+    }
 
     /**
      * With the PIN lock on, the archive is shared only with a watch that vouches for its wearer
@@ -159,6 +215,7 @@ class WearSyncService : WearableListenerService() {
             .put("createdAt", item.createdAt)
             .put("reminderMinutes", item.reminderMinutes ?: JSONObject.NULL)
             .put("reminderDays", item.reminderDays)
+            .put("audioDurationMs", item.audioDurationMs ?: JSONObject.NULL)
     }
 
     private suspend fun add(body: JSONObject): JSONObject {
@@ -240,6 +297,10 @@ class WearSyncService : WearableListenerService() {
         const val PATH_ITEM = "/paperclip/item"
         const val PATH_ADD = "/paperclip/add"
         const val PATH_UPDATE = "/paperclip/update"
+        /** Summary for the watch face complications. */
+        const val PATH_GLANCE = "/paperclip/glance"
+        /** Channel opened by the watch to play an audio item: the prefix plus [trusted/]<id>. */
+        const val PATH_PLAY_PREFIX = "/paperclip/play/"
         /** Channel path of a recording: the prefix plus a unique id from the watch. */
         const val PATH_AUDIO_PREFIX = "/paperclip/audio/"
         /** Path segment before the file name of a recording sent by a trusted watch. */

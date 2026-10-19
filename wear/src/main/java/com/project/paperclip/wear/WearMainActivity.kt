@@ -13,6 +13,9 @@ class WearMainActivity : ComponentActivity() {
     /** New item requested by the tile: "NOTE", "CHECKLIST" or "AUDIO". */
     private val pendingAdd = MutableStateFlow<String?>(null)
 
+    /** Item to open, from a tapped watch face complication. */
+    private val pendingOpenItem = MutableStateFlow<Long?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val phoneClient = PhoneClient(applicationContext)
@@ -24,7 +27,9 @@ class WearMainActivity : ComponentActivity() {
                 phoneClient = phoneClient,
                 settings = settings,
                 pendingAdd = pendingAdd.collectAsState().value,
-                onPendingAddHandled = { pendingAdd.value = null }
+                onPendingAddHandled = { pendingAdd.value = null },
+                pendingOpenItem = pendingOpenItem.collectAsState().value,
+                onPendingOpenItemHandled = { pendingOpenItem.value = null }
             )
         }
     }
@@ -41,9 +46,15 @@ class WearMainActivity : ComponentActivity() {
             pendingAdd.value = it
             intent.removeExtra(EXTRA_ADD)
         }
+        intent?.getLongExtra(EXTRA_OPEN_ITEM, 0L)?.takeIf { it != 0L }?.let {
+            pendingOpenItem.value = it
+            intent.removeExtra(EXTRA_OPEN_ITEM)
+        }
     }
 
     companion object {
         const val EXTRA_ADD = "com.project.paperclip.wear.extra.ADD"
+        /** From a complication: opens this item's detail. */
+        const val EXTRA_OPEN_ITEM = "com.project.paperclip.wear.extra.OPEN_ITEM"
     }
 }

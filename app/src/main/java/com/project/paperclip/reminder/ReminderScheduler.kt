@@ -40,6 +40,21 @@ class ReminderScheduler(context: Context) {
 
     fun cancel(itemId: Long) {
         alarmManager.cancel(alarmIntent(itemId))
+        alarmManager.cancel(snoozeIntent(itemId))
+    }
+
+    /**
+     * Shows the item's reminder again in [SNOOZE_MINUTES] minutes ("Tra 10 min" on the
+     * notification). A separate alarm: the reminder's own schedule stays as it is.
+     */
+    fun snooze(itemId: Long) {
+        val triggerAt = System.currentTimeMillis() + SNOOZE_MINUTES * 60 * 1000L
+        val intent = snoozeIntent(itemId)
+        if (canScheduleExact()) {
+            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, intent)
+        } else {
+            alarmManager.setWindow(AlarmManager.RTC_WAKEUP, triggerAt, INEXACT_WINDOW_MS, intent)
+        }
     }
 
     /** Re-creates every alarm: they are lost on reboot, and synced or restored items bring new ones. */
@@ -57,8 +72,19 @@ class ReminderScheduler(context: Context) {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
+    // Its own action makes it a different PendingIntent from the item's regular alarm
+    private fun snoozeIntent(itemId: Long): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        itemId.toInt(),
+        Intent(context, ReminderReceiver::class.java).setAction(ACTION_SNOOZED).putExtra(EXTRA_ITEM_ID, itemId),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
     companion object {
         const val EXTRA_ITEM_ID = "com.project.paperclip.extra.REMINDER_ITEM_ID"
+        /** The alarm of a snoozed reminder: shows the notification again, nothing else. */
+        const val ACTION_SNOOZED = "com.project.paperclip.action.REMINDER_SNOOZED"
+        const val SNOOZE_MINUTES = 10
         private const val INEXACT_WINDOW_MS = 10 * 60 * 1000L
 
         /** Every weekday selected. */

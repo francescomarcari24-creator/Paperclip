@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import androidx.core.content.ContextCompat
 import com.project.paperclip.content.ContentIndexer
+import com.project.paperclip.wear.WatchNotifier
 import com.project.paperclip.security.WidgetRelockReceiver
 import com.project.paperclip.widget.PaperclipWidgets
 import kotlinx.coroutines.CoroutineScope
@@ -22,6 +23,8 @@ class PaperclipApplication : Application() {
         PaperclipWidgets.observeChanges(this, appScope)
         // Offline copies of links and searchable text of PDFs and photos, for new and changed items
         ContentIndexer.observeChanges(this, appScope)
+        // Refreshes the watch face complications right after a change
+        WatchNotifier.observeChanges(this, appScope)
         // An unlocked widget locks again with the screen. Only while this process lives: the
         // unlock's time limit covers the rest (WidgetUnlock)
         ContextCompat.registerReceiver(

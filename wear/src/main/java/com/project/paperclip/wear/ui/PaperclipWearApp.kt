@@ -100,7 +100,10 @@ fun PaperclipWearApp(
     settings: WearSettings,
     /** From the tile: "NOTE" and "CHECKLIST" open the text field, "AUDIO" the recorder. */
     pendingAdd: String? = null,
-    onPendingAddHandled: () -> Unit = {}
+    onPendingAddHandled: () -> Unit = {},
+    /** From a complication: the item whose detail opens. */
+    pendingOpenItem: Long? = null,
+    onPendingOpenItemHandled: () -> Unit = {}
 ) {
     var feed by remember { mutableStateOf<FeedResult?>(null) }
     var lastSyncAt by remember { mutableStateOf<Long?>(null) }
@@ -134,6 +137,13 @@ fun PaperclipWearApp(
                     onPendingAddHandled()
                 }
                 // Notes and checklists are opened by the Aggiungi page, which owns the text field
+            }
+            // A complication: its item's detail, over the feed so back leads to it
+            LaunchedEffect(pendingOpenItem) {
+                val id = pendingOpenItem ?: return@LaunchedEffect
+                navController.popBackStack(ROUTE_HOME, inclusive = false)
+                navController.navigate("item/$id")
+                onPendingOpenItemHandled()
             }
             SwipeDismissableNavHost(navController = navController, startDestination = ROUTE_HOME) {
                 composable(ROUTE_HOME) {

@@ -104,6 +104,9 @@ fun ItemDetailScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
+                if (current.type == "AUDIO") {
+                    item { AudioPlayButton(current.id, current.audioDurationMs, phoneClient) }
+                }
                 current.description?.let { description ->
                     item {
                         Text(
@@ -204,7 +207,7 @@ fun ItemDetailScreen(
         visible = showDeleteDialog,
         onDismissRequest = { showDeleteDialog = false },
         title = { Text("Eliminare l'elemento?") },
-        text = { Text("Verrà eliminato anche dal telefono.") },
+        text = { Text("Finirà nel cestino del telefono, da cui si può recuperare.") },
         confirmButton = {
             AlertDialogDefaults.ConfirmButton(onClick = {
                 showDeleteDialog = false

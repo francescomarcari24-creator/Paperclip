@@ -116,6 +116,11 @@
             android:name=".reminder.ReminderReceiver"
             android:exported="false" />
 
+        <!-- "Fatto" and "Tra 10 min" on reminder notifications, also on the watch -->
+        <receiver
+            android:name=".reminder.ReminderActionReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".reminder.ReminderRescheduleReceiver"
             android:exported="true">

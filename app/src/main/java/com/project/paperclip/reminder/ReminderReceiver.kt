@@ -36,7 +36,13 @@ class ReminderReceiver : BroadcastReceiver() {
                 val repository = ArchiveRepository(PaperclipDatabase.getDatabase(context))
                 // Deleted or trashed item, or reminder removed in the meantime: nothing to show
                 val item = repository.getItemWithDetailsById(itemId)?.item ?: return@launch
-                if (item.reminderMinutes == null || item.deletedAt != null) return@launch
+                if (item.deletedAt != null) return@launch
+                // Snoozed from the notification: shown again, even if the one-off reminder is spent
+                if (intent.action == ReminderScheduler.ACTION_SNOOZED) {
+                    showNotification(context, item)
+                    return@launch
+                }
+                if (item.reminderMinutes == null) return@launch
                 showNotification(context, item)
                 if (item.reminderDays == 0) {
                     // One-off reminder: done, like an alarm clock that turns itself off
@@ -82,6 +88,13 @@ class ReminderReceiver : BroadcastReceiver() {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(openIntent)
             .setAutoCancel(true)
+            // Also shown on the watch, where the notification is bridged with its actions
+            .addAction(R.drawable.ic_action_done, "Fatto", ReminderActionReceiver.intent(context, item.id, ReminderActionReceiver.ACTION_DONE))
+            .addAction(
+                R.drawable.ic_action_snooze,
+                "Tra ${ReminderScheduler.SNOOZE_MINUTES} min",
+                ReminderActionReceiver.intent(context, item.id, ReminderActionReceiver.ACTION_SNOOZE)
+            )
             // The archive may be behind the app lock: on the lock screen show only that a reminder fired
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(
@@ -96,6 +109,29 @@ class ReminderReceiver : BroadcastReceiver() {
 
     companion object {
         private const val CHANNEL_ID = "reminders"
+    }
+}
+
+/** The buttons of a reminder notification: "Fatto" dismisses it, "Tra 10 min" shows it again later. */
+class ReminderActionReceiver : BroadcastReceiver() {
+
+    override fun onReceive(context: Context, intent: Intent) {
+        val itemId = intent.getLongExtra(ReminderScheduler.EXTRA_ITEM_ID, 0L)
+        if (itemId == 0L) return
+        NotificationManagerCompat.from(context).cancel(itemId.toInt())
+        if (intent.action == ACTION_SNOOZE) ReminderScheduler(context).snooze(itemId)
+    }
+
+    companion object {
+        const val ACTION_DONE = "com.project.paperclip.action.REMINDER_DONE"
+        const val ACTION_SNOOZE = "com.project.paperclip.action.REMINDER_SNOOZE"
+
+        fun intent(context: Context, itemId: Long, action: String): PendingIntent = PendingIntent.getBroadcast(
+            context,
+            itemId.toInt(),
+            Intent(context, ReminderActionReceiver::class.java).setAction(action).putExtra(ReminderScheduler.EXTRA_ITEM_ID, itemId),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 }
 

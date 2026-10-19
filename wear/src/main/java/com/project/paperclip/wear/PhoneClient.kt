@@ -38,8 +38,24 @@ data class WearItemDetail(
     val createdAt: Long,
     /** Time of day in minutes, null when no reminder is set; days as a Monday-first bitmask. */
     val reminderMinutes: Int?,
-    val reminderDays: Int
+    val reminderDays: Int,
+    /** Length of an audio item, when known. */
+    val audioDurationMs: Long?
 )
+
+/** What the watch face complications show; see `WearSyncService.glance` on the phone. */
+sealed interface GlanceResult {
+    data class Data(val checklist: GlanceChecklist?, val reminder: GlanceReminder?) : GlanceResult
+    data object Locked : GlanceResult
+    /** No phone or no answer: the complication keeps showing nothing. */
+    data object Unavailable : GlanceResult
+}
+
+/** The checklist on top of the feed (pinned first) and how many of its entries are done. */
+data class GlanceChecklist(val id: Long, val title: String, val done: Int, val total: Int)
+
+/** The next reminder to fire, [at] in epoch milliseconds. */
+data class GlanceReminder(val id: Long, val title: String, val at: Long)
 
 sealed interface FeedResult {
     data class Items(val items: List<WearItem>, val phoneName: String) : FeedResult
@@ -117,12 +133,70 @@ class PhoneClient(context: Context) {
                 pinned = json.optBoolean("pinned"),
                 createdAt = json.optLong("createdAt"),
                 reminderMinutes = if (json.isNull("reminderMinutes")) null else json.getInt("reminderMinutes"),
-                reminderDays = json.optInt("reminderDays")
+                reminderDays = json.optInt("reminderDays"),
+                audioDurationMs = if (json.isNull("audioDurationMs")) null else json.optLong("audioDurationMs")
             )
         }
     } catch (e: Exception) {
         Log.w(TAG, "Item request failed", e)
         null
+    }
+
+    suspend fun loadGlance(): GlanceResult {
+        val json = request(PATH_GLANCE, JSONObject()) ?: return GlanceResult.Unavailable
+        if (json.optBoolean("locked")) return GlanceResult.Locked
+        return try {
+            GlanceResult.Data(
+                checklist = json.optJSONObject("checklist")?.let {
+                    GlanceChecklist(it.getLong("id"), it.getString("title"), it.getInt("done"), it.getInt("total"))
+                },
+                reminder = json.optJSONObject("reminder")?.let {
+                    GlanceReminder(it.getLong("id"), it.getString("title"), it.getLong("at"))
+                }
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Glance parse failed", e)
+            GlanceResult.Unavailable
+        }
+    }
+
+    /**
+     * Downloads an audio item from the phone to play it here. Returns the file, or null if the
+     * phone is unreachable or doesn't share it (locked archive, item gone).
+     */
+    suspend fun fetchAudio(itemId: Long): File? {
+        val channelClient = Wearable.getChannelClient(appContext)
+        val target = File(appContext.cacheDir, "$PLAYBACK_PREFIX$itemId.m4a")
+        // Only the last one played is kept
+        appContext.cacheDir.listFiles { file -> file.name.startsWith(PLAYBACK_PREFIX) }?.forEach { it.delete() }
+        return try {
+            val phone = findPhone() ?: return null
+            val trusted = if (WearTrust.isTrusted(appContext)) AUDIO_TRUSTED_SEGMENT else ""
+            val channel = channelClient.openChannel(phone.id, "$PATH_PLAY_PREFIX$trusted$itemId").await()
+            val received = CompletableDeferred<Boolean>()
+            val callback = object : ChannelClient.ChannelCallback() {
+                override fun onInputClosed(channel: ChannelClient.Channel, closeReason: Int, appSpecificErrorCode: Int) {
+                    received.complete(closeReason == CLOSE_REASON_NORMAL)
+                }
+                override fun onChannelClosed(channel: ChannelClient.Channel, closeReason: Int, appSpecificErrorCode: Int) {
+                    received.complete(closeReason == CLOSE_REASON_NORMAL)
+                }
+            }
+            channelClient.registerChannelCallback(channel, callback).await()
+            try {
+                channelClient.receiveFile(channel, Uri.fromFile(target), false).await()
+                val ok = withTimeoutOrNull(AUDIO_TIMEOUT_MS) { received.await() } == true
+                // A refusal closes the channel with nothing written
+                target.takeIf { ok && it.length() > 0 }
+            } finally {
+                channelClient.unregisterChannelCallback(channel, callback)
+                channelClient.close(channel)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Audio download failed", e)
+            cachedPhone = null
+            null
+        }.also { if (it == null) target.delete() }
     }
 
     /** Saves a new note or checklist in the phone's archive. Returns false if it couldn't be saved. */
@@ -198,6 +272,10 @@ class PhoneClient(context: Context) {
         const val PATH_ITEM = "/paperclip/item"
         const val PATH_ADD = "/paperclip/add"
         const val PATH_UPDATE = "/paperclip/update"
+        const val PATH_GLANCE = "/paperclip/glance"
+        /** Channel path to play an audio item: the prefix, the trusted segment if any, its id. */
+        const val PATH_PLAY_PREFIX = "/paperclip/play/"
+        private const val PLAYBACK_PREFIX = "playback_"
         /** Channel path of a recording: the prefix plus the file name, unique per recording. */
         const val PATH_AUDIO_PREFIX = "/paperclip/audio/"
         /** Path segment before the file name of a recording sent by a trusted watch. */
