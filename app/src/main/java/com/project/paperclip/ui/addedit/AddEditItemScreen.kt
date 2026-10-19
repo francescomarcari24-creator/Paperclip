@@ -23,6 +23,9 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -121,6 +124,7 @@ import java.io.File
 import com.project.paperclip.ui.components.readableWidth
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import com.project.paperclip.util.RichText
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -369,7 +373,41 @@ fun AddEditItemScreen(
         else -> "Nuova"
     }
 
+    // Kept as a TextFieldValue here so the formatting buttons can wrap the selection; the
+    // ViewModel holds the plain text, which the link preview and the scanner also set
+    var descriptionValue by remember { mutableStateOf(TextFieldValue(description)) }
+    // Collected directly, not through the composed `description`: that one lags a frame behind,
+    // and two quick keystrokes would look like an outside change and be undone
+    LaunchedEffect(viewModel) {
+        viewModel.description.collect { text ->
+            if (descriptionValue.text != text) {
+                descriptionValue = TextFieldValue(text, TextRange(text.length))
+            }
+        }
+    }
+    fun onDescriptionChange(value: TextFieldValue) {
+        descriptionValue = value
+        viewModel.description.value = value.text
+    }
+    var descriptionFocused by remember { mutableStateOf(false) }
+
     Scaffold(
+        // The formatting buttons sit on the keyboard while the notes are being written: below
+        // the field they would end up behind it as soon as the note grows
+        bottomBar = {
+            if (descriptionFocused) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.readableWidth()) {
+                            RichTextToolbar(value = descriptionValue, onValueChange = ::onDescriptionChange)
+                        }
+                    }
+                }
+            }
+        },
         topBar = {
             AppTopBar(
                 title = { Text(if (itemId == 0L) "$newPrefix $typeTitle" else "Modifica $typeTitle") },
@@ -842,32 +880,17 @@ fun AddEditItemScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Kept as a TextFieldValue here so the formatting buttons can wrap the selection;
-                // the ViewModel holds the plain text, which the link preview and the scanner also set
-                var descriptionValue by remember { mutableStateOf(TextFieldValue(description)) }
-                LaunchedEffect(description) {
-                    if (descriptionValue.text != description) {
-                        descriptionValue = TextFieldValue(description, TextRange(description.length))
-                    }
-                }
                 OutlinedTextField(
                     value = descriptionValue,
-                    onValueChange = {
-                        descriptionValue = it
-                        viewModel.description.value = it.text
-                    },
+                    onValueChange = ::onDescriptionChange,
                     label = { Text("Note / Descrizione") },
+                    // Shown already formatted, without the markers it is stored with
+                    visualTransformation = RichText.editorTransformation,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(bringTextFieldsIntoView),
+                        .then(bringTextFieldsIntoView)
+                        .onFocusChanged { descriptionFocused = it.isFocused },
                     minLines = 4
-                )
-                RichTextToolbar(
-                    value = descriptionValue,
-                    onValueChange = {
-                        descriptionValue = it
-                        viewModel.description.value = it.text
-                    }
                 )
             }
 

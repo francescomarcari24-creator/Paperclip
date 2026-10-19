@@ -1,5 +1,6 @@
 package com.project.paperclip
 
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import com.project.paperclip.ui.addedit.toggleLinePrefix
@@ -33,13 +34,37 @@ class NotesAndLinksTest {
     fun renderRemovesMarkersAndKeepsText() {
         assertEquals("Ciao mondo", RichText.render("Ciao **mondo**").text)
         assertEquals("a b c", RichText.render("*a* _b_ ~~c~~").text)
-        assertEquals("Titolo\n•  voce", RichText.render("# Titolo\n- voce").text)
+        assertEquals("Titolo\n• voce", RichText.render("# Titolo\n- voce").text)
         assertEquals("grassetto e corsivo", RichText.render("**grassetto e *corsivo***").text)
     }
 
     @Test
+    fun emptyPairFromToolbarIsHidden() {
+        assertEquals("ab", RichText.render("a****b").text)
+        assertEquals("ab", RichText.strip("a~~~~b"))
+    }
+
+    @Test
+    fun editorMapsCursorAroundHiddenMarkers() {
+        val original = "Ciao **mondo** bello"
+        val transformed = RichText.editorTransformation.filter(AnnotatedString(original))
+        assertEquals("Ciao mondo bello", transformed.text.text)
+        val mapping = transformed.offsetMapping
+        // Inside the bold word the cursor follows the visible letters
+        assertEquals(5, mapping.originalToTransformed(7))
+        assertEquals(10, mapping.originalToTransformed(12))
+        // Right before "mondo" typing goes inside the markers, after it outside
+        assertEquals(7, mapping.transformedToOriginal(5))
+        assertEquals(14, mapping.transformedToOriginal(10))
+        assertEquals(original.length, mapping.transformedToOriginal(transformed.text.length))
+        // Empty pair from the toolbar: the cursor between the markers stays in place
+        val empty = RichText.editorTransformation.filter(AnnotatedString("x ****")).offsetMapping
+        assertEquals(2, empty.originalToTransformed(4))
+    }
+
+    @Test
     fun plainTextIsLeftAlone() {
-        val text = "2 * 3 = 6, file_name_here, a ** b"
+        val text = "2 * 3 = 6, file_name_here, a*b"
         assertEquals(text, RichText.render(text).text)
         assertEquals(text, RichText.strip(text))
     }
