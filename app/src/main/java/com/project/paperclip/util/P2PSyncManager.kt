@@ -38,11 +38,13 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.Inet4Address
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 /** Where a peer's server is reached: an address on the local network, or a Nearby Connections endpoint. */
@@ -203,10 +205,16 @@ class P2PSyncManager private constructor(
         localName = deviceId,
         accepts = { trustedDevices.byId(it) != null },
         onFound = { endpoint ->
-            if (lanPeers.value.none { it.deviceId == endpoint.deviceId }) onTrustedPeerFound?.invoke(nearbyPeer(endpoint))
+            // Also when it is listed on the Wi-Fi: that entry may be stale (NSD doesn't always
+            // report a device gone), and syncNow falls back to Nearby. Not twice in a row, though
+            val recent = lastSyncAt[endpoint.deviceId]?.let { System.currentTimeMillis() - it < RECENT_SYNC_MS } == true
+            if (!recent) onTrustedPeerFound?.invoke(lanPeers.value.firstOrNull { it.deviceId == endpoint.deviceId } ?: nearbyPeer(endpoint))
         },
         serve = { input, output, endpointId -> serve(input.buffered(), output, peerIp = null) { PeerRoute.Nearby(endpointId) } }
     )
+
+    /** When each paired device last synced with this one, by device id. */
+    private val lastSyncAt = ConcurrentHashMap<String, Long>()
 
     /** Whether paired devices are also looked for with no shared network (setting of AutoSync). */
     @Volatile private var nearbyEnabled = true
@@ -332,20 +340,21 @@ class P2PSyncManager private constructor(
             _isSyncing.value = true
             _statusMessage.value = "Sincronizzazione in corso con ${peer.name}..."
             try {
-                val remotePayload = exchange(peer.route, "GET /sync", headers = signedHeaders(trusted.secret, "GET", "/sync")) { head, input ->
-                    if (head.status == 403) throw IOException(NOT_PAIRED_MESSAGE)
-                    if (!head.isOk) throw IOException(head.firstLine)
-                    gson.fromJson(input.readBody(head.contentLength), SyncPayload::class.java)
-                }
-                _statusMessage.value = "Ricezione ed elaborazione dati da ${peer.name}..."
-                mergePayload(remotePayload, peer.route, trusted.secret)
-
-                val localJson = gson.toJson(buildLocalPayload()).toByteArray(Charsets.UTF_8)
-                exchange(peer.route, "POST /sync", localJson, signedHeaders(trusted.secret, "POST", "/sync")) { head, _ ->
-                    if (head.status == 403) throw IOException(NOT_PAIRED_MESSAGE)
-                    if (!head.isOk) throw IOException(head.firstLine)
+                val routes = routesTo(peer)
+                for ((index, route) in routes.withIndex()) {
+                    try {
+                        syncVia(peer, route, trusted.secret)
+                        break
+                    } catch (e: IOException) {
+                        // A device that left the Wi-Fi is not always reported gone by NSD: its
+                        // old address no longer answers, but it may be in reach through Nearby
+                        if (index == routes.lastIndex || e.message == NOT_PAIRED_MESSAGE) throw e
+                        Log.i("P2PSync", "${peer.name} not reachable at $route, trying ${routes[index + 1]}: ${e.message}")
+                        if (route is PeerRoute.Lan) lanPeers.update { peers -> peers.filterNot { it.id == peer.id } }
+                    }
                 }
                 lastSyncedFingerprint = archiveFingerprint()
+                lastSyncAt[peer.deviceId] = System.currentTimeMillis()
                 _statusMessage.value = "Sincronizzazione completata con successo con ${peer.name}!"
                 true
             } catch (e: Exception) {
@@ -355,6 +364,31 @@ class P2PSyncManager private constructor(
             } finally {
                 _isSyncing.value = false
             }
+        }
+    }
+
+    /** Where [peer] may be reached: where it was found, then through Nearby if it's in reach there too. */
+    private fun routesTo(peer: PeerDevice): List<PeerRoute> {
+        val viaNearby = nearby.peers.value.firstOrNull { it.deviceId == peer.deviceId }?.let { PeerRoute.Nearby(it.endpointId) }
+        // Off the Wi-Fi, an address found there can't answer
+        val viaLan = peer.route.takeIf { it !is PeerRoute.Lan || localWifiAddress() != null }
+        return listOfNotNull(viaLan, viaNearby).distinct().ifEmpty { listOf(peer.route) }
+    }
+
+    /** Pulls [peer]'s archive, merges it, then pushes this one, all through [route]. */
+    private suspend fun syncVia(peer: PeerDevice, route: PeerRoute, secret: String) {
+        val remotePayload = exchange(route, "GET /sync", headers = signedHeaders(secret, "GET", "/sync")) { head, input ->
+            if (head.status == 403) throw IOException(NOT_PAIRED_MESSAGE)
+            if (!head.isOk) throw IOException(head.firstLine)
+            gson.fromJson(input.readBody(head.contentLength), SyncPayload::class.java)
+        }
+        _statusMessage.value = "Ricezione ed elaborazione dati da ${peer.name}..."
+        mergePayload(remotePayload, route, secret)
+
+        val localJson = gson.toJson(buildLocalPayload()).toByteArray(Charsets.UTF_8)
+        exchange(route, "POST /sync", localJson, signedHeaders(secret, "POST", "/sync")) { head, _ ->
+            if (head.status == 403) throw IOException(NOT_PAIRED_MESSAGE)
+            if (!head.isOk) throw IOException(head.firstLine)
         }
     }
 
@@ -403,7 +437,7 @@ class P2PSyncManager private constructor(
 
             override fun onServiceFound(service: NsdServiceInfo) {
                 if (service.serviceName.contains(deviceId)) return
-                if (lanPeers.value.any { it.id == service.serviceName }) return
+                // Found again, already listed: resolved anyway, it may have restarted on another port
                 synchronized(pendingResolves) {
                     if (pendingResolves.none { it.serviceName == service.serviceName }) pendingResolves.addLast(service)
                 }
@@ -458,7 +492,7 @@ class P2PSyncManager private constructor(
                         route = PeerRoute.Lan(ip, serviceInfo.port)
                     )
                     lanPeers.update { peers ->
-                        if (peers.any { it.id == peer.id }) peers else peers + peer
+                        peers.filterNot { it.id == peer.id } + peer
                     }
                     // Saved under an older name (the model, before names were announced, or renamed since)
                     if (peer.name != id) {
@@ -861,7 +895,9 @@ class P2PSyncManager private constructor(
             return readResponse(head, input)
         }
         return when (route) {
-            is PeerRoute.Lan -> Socket(route.ip, route.port).use { socket ->
+            // A short connect timeout: an address left over from a Wi-Fi now gone fails fast
+            is PeerRoute.Lan -> Socket().use { socket ->
+                socket.connect(InetSocketAddress(route.ip, route.port), CONNECT_TIMEOUT_MS)
                 socket.soTimeout = TIMEOUT_MS
                 val output = socket.getOutputStream().buffered()
                 output.writeHttpHead("$request HTTP/1.1", body.size.toLong(), allHeaders)
@@ -935,6 +971,9 @@ class P2PSyncManager private constructor(
         /** TXT values are limited to 255 bytes; a name is much shorter anyway. */
         const val MAX_NAME_LENGTH = 60
         const val TIMEOUT_MS = 60_000
+        const val CONNECT_TIMEOUT_MS = 5_000
+        /** A device found again through Nearby within this time of a sync is not synced again. */
+        const val RECENT_SYNC_MS = 60_000L
         const val STATUS_OK = "HTTP/1.1 200 OK"
         const val STATUS_NOT_FOUND = "HTTP/1.1 404 Not Found"
         const val STATUS_FORBIDDEN = "HTTP/1.1 403 Forbidden"

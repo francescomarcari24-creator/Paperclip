@@ -27,15 +27,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.project.paperclip.sharing.TrustedDevices
 import com.project.paperclip.sync.AutoSync
 import com.project.paperclip.util.NearbyLink
-import com.project.paperclip.util.P2PSyncManager
 
 /** "Sincronizzazione automatica" of the paired devices (AutoSync): off, with the app open, always. */
 // ACCESS_LOCAL_NETWORK is asked only when missing, which happens only on Android 17+; the
@@ -49,8 +51,15 @@ fun AutoSyncCard(onOpenP2PSyncClick: () -> Unit) {
     val devices by remember { TrustedDevices.get(context) }.devices.collectAsState()
     val nearby by AutoSync.nearby.collectAsState()
     // Local network and Nearby are both "Nearby devices" on Android 17+: one dialog
+    var nearbyGranted by remember { mutableStateOf(NearbyLink.permissionsGranted(context)) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        P2PSyncManager.Instance.get(context).refreshNearby()
+        nearbyGranted = NearbyLink.permissionsGranted(context)
+        AutoSync.onPermissionsChanged(context)
+    }
+    // Back from the app settings, where they may have been allowed
+    LifecycleResumeEffect(Unit) {
+        nearbyGranted = NearbyLink.permissionsGranted(context)
+        onPauseOrDispose { }
     }
     fun requestMissing(withNearby: Boolean) {
         val missing = buildList {
@@ -121,6 +130,15 @@ fun AutoSyncCard(onOpenP2PSyncClick: () -> Unit) {
                         if (enabled) requestMissing(withNearby = true)
                     }
                 )
+            }
+            if (nearby && !nearbyGranted && devices.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "Per trovarsi senza Wi-Fi serve il permesso \"Dispositivi nelle vicinanze\".",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+                TextButton(onClick = { requestMissing(withNearby = true) }) { Text("Consenti") }
             }
             if (devices.isEmpty() && mode != AutoSync.Mode.OFF) {
                 Spacer(modifier = Modifier.height(8.dp))

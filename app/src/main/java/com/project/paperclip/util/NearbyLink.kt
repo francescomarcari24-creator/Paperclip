@@ -1,8 +1,12 @@
 package com.project.paperclip.util
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -11,7 +15,9 @@ import com.google.android.gms.nearby.Nearby
 import com.google.android.gms.nearby.connection.AdvertisingOptions
 import com.google.android.gms.nearby.connection.ConnectionInfo
 import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback
+import com.google.android.gms.nearby.connection.ConnectionOptions
 import com.google.android.gms.nearby.connection.ConnectionResolution
+import com.google.android.gms.nearby.connection.ConnectionType
 import com.google.android.gms.nearby.connection.ConnectionsStatusCodes
 import com.google.android.gms.nearby.connection.DiscoveredEndpointInfo
 import com.google.android.gms.nearby.connection.DiscoveryOptions
@@ -69,7 +75,9 @@ class NearbyLink(
     /** A paired device in reach: [deviceId] is its endpoint name. */
     data class Endpoint(val endpointId: String, val deviceId: String)
 
+    private val appContext = context.applicationContext
     private val client = Nearby.getConnectionsClient(context)
+    private val wifiManager = appContext.getSystemService(WifiManager::class.java)
     private val serviceId = context.packageName
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
@@ -80,6 +88,12 @@ class NearbyLink(
     private var startJob: Job? = null
 
     private val connected = ConcurrentHashMap.newKeySet<String>()
+    /** Device id behind each endpoint seen: a device may show up under several, an old one cached by Play services. */
+    private val endpointDevices = ConcurrentHashMap<String, String>()
+    /** Endpoints advertising with the Wi-Fi off ([BLUETOOTH_ONLY_SUFFIX]). */
+    private val endpointBluetoothOnly = ConcurrentHashMap<String, Boolean>()
+    /** When each endpoint in reach was last found: the newest is tried first. */
+    private val endpointSeenAt = ConcurrentHashMap<String, Long>()
     private val connecting = ConcurrentHashMap<String, CompletableFuture<Unit>>()
     /** Responses awaited by [exchange], by request id. */
     private val pending = ConcurrentHashMap<String, Pair<String, CompletableFuture<InputStream>>>()
@@ -94,21 +108,70 @@ class NearbyLink(
      * Starts advertising and discovering. Bluetooth may be off, or the radio busy: it is tried
      * again every [RETRY_MS] until both are running.
      */
+    /**
+     * Whether Nearby must keep to Bluetooth: with the Wi-Fi off, even NON_DISRUPTIVE lets Play
+     * services switch it on, to discover on Wi-Fi Aware and to move a connection to Wi-Fi Direct.
+     * With it on, Wi-Fi Direct is faster and changes nothing the user set.
+     */
+    private fun bluetoothOnly(): Boolean = !wifiManager.isWifiEnabled
+
+    /** The endpoint name: the device id, flagged when this device keeps to Bluetooth, so the other side does too. */
+    private fun advertisedName(bluetoothOnly: Boolean) = if (bluetoothOnly) localName + BLUETOOTH_ONLY_SUFFIX else localName
+
+    private fun deviceIdOf(endpointName: String) = endpointName.removeSuffix(BLUETOOTH_ONLY_SUFFIX)
+
+    /** Restarts with the right [bluetoothOnly] when the user turns the Wi-Fi on or off. */
+    private val wifiStateReceiver = object : BroadcastReceiver() {
+        private var lastLowPower: Boolean? = null
+
+        override fun onReceive(context: Context, intent: Intent) {
+            val state = intent.getIntExtra(WifiManager.EXTRA_WIFI_STATE, WifiManager.WIFI_STATE_UNKNOWN)
+            if (state != WifiManager.WIFI_STATE_ENABLED && state != WifiManager.WIFI_STATE_DISABLED) return
+            val lowPower = state == WifiManager.WIFI_STATE_DISABLED
+            // The sticky broadcast delivered on registering: nothing changed
+            if (lastLowPower == null) {
+                lastLowPower = lowPower
+                return
+            }
+            if (lowPower == lastLowPower) return
+            lastLowPower = lowPower
+            // Stopped (P2P not running): the next start picks the mode anyway
+            if (!running) return
+            Log.i(TAG, "Wi-Fi turned ${if (lowPower) "off" else "on"}: restarting Nearby")
+            scope.launch {
+                stop()
+                start()
+            }
+        }
+    }
+    private var receiverRegistered = false
+
     @Synchronized
     fun start() {
         if (running) return
         running = true
+        if (!receiverRegistered) {
+            ContextCompat.registerReceiver(
+                appContext, wifiStateReceiver, IntentFilter(WifiManager.WIFI_STATE_CHANGED_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            receiverRegistered = true
+        }
         startJob = scope.launch {
             var advertising = false
             var discovering = false
             while (isActive && running && !(advertising && discovering)) {
+                val lowPower = bluetoothOnly()
                 if (!advertising) advertising = attempt("advertising") {
-                    client.startAdvertising(localName, serviceId, lifecycle, AdvertisingOptions.Builder().setStrategy(STRATEGY).build())
+                    client.startAdvertising(
+                        advertisedName(lowPower), serviceId, lifecycle,
+                        AdvertisingOptions.Builder().setStrategy(STRATEGY).setConnectionType(CONNECTION_TYPE).setLowPower(lowPower).build()
+                    )
                 }
                 if (!discovering) discovering = attempt("discovery") {
-                    client.startDiscovery(serviceId, discovery, DiscoveryOptions.Builder().setStrategy(STRATEGY).build())
+                    client.startDiscovery(serviceId, discovery, DiscoveryOptions.Builder().setStrategy(STRATEGY).setLowPower(lowPower).build())
                 }
                 if (!(advertising && discovering)) delay(RETRY_MS)
+                else Log.i(TAG, "Advertising and discovering as $localName" + if (lowPower) ", Bluetooth only (Wi-Fi off)" else "")
             }
         }
     }
@@ -141,14 +204,23 @@ class NearbyLink(
 
     private val discovery = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
-            if (info.serviceId != serviceId || !accepts(info.endpointName)) return
-            val endpoint = Endpoint(endpointId, info.endpointName)
+            val deviceId = deviceIdOf(info.endpointName)
+            if (info.serviceId != serviceId || !accepts(deviceId)) {
+                Log.d(TAG, "Ignored endpoint ${info.endpointName}: not a paired device")
+                return
+            }
+            Log.i(TAG, "Found paired device ${info.endpointName} ($endpointId)")
+            endpointDevices[endpointId] = deviceId
+            endpointBluetoothOnly[endpointId] = info.endpointName.endsWith(BLUETOOTH_ONLY_SUFFIX)
+            endpointSeenAt[endpointId] = System.currentTimeMillis()
+            val endpoint = Endpoint(endpointId, deviceId)
             // A device seen again (restarted) comes back with a new endpoint id
             _peers.update { list -> list.filterNot { it.deviceId == endpoint.deviceId } + endpoint }
             onFound(endpoint)
         }
 
         override fun onEndpointLost(endpointId: String) {
+            endpointSeenAt.remove(endpointId)
             _peers.update { list -> list.filterNot { it.endpointId == endpointId } }
         }
     }
@@ -157,12 +229,16 @@ class NearbyLink(
         override fun onConnectionInitiated(endpointId: String, info: ConnectionInfo) {
             // Not checked with the authentication digits: every request is signed with the
             // pairing secret anyway, and an unpaired name is refused here
-            if (accepts(info.endpointName)) client.acceptConnection(endpointId, payloads)
+            Log.i(TAG, "Connection ${if (info.isIncomingConnection) "from" else "to"} ${info.endpointName} ($endpointId)")
+            val deviceId = deviceIdOf(info.endpointName)
+            endpointDevices[endpointId] = deviceId
+            if (accepts(deviceId)) client.acceptConnection(endpointId, payloads)
             else client.rejectConnection(endpointId)
         }
 
         override fun onConnectionResult(endpointId: String, resolution: ConnectionResolution) {
             val future = connecting.remove(endpointId)
+            Log.i(TAG, "Connection result for $endpointId: ${resolution.status.statusCode}")
             if (resolution.status.statusCode == ConnectionsStatusCodes.STATUS_OK) {
                 connected.add(endpointId)
                 touch(endpointId)
@@ -172,7 +248,10 @@ class NearbyLink(
             }
         }
 
-        override fun onDisconnected(endpointId: String) = dropEndpoint(endpointId)
+        override fun onDisconnected(endpointId: String) {
+            Log.i(TAG, "Disconnected from $endpointId")
+            dropEndpoint(endpointId)
+        }
     }
 
     private val payloads = object : PayloadCallback() {
@@ -224,8 +303,8 @@ class NearbyLink(
      * Sends [request] (an HTTP request, head and body) to [endpointId], connecting first if
      * needed, and hands its response to [readResponse]. Blocking, like the socket it replaces.
      */
-    fun <T> exchange(endpointId: String, request: ByteArray, readResponse: (InputStream) -> T): T {
-        connect(endpointId)
+    fun <T> exchange(requestedEndpoint: String, request: ByteArray, readResponse: (InputStream) -> T): T {
+        val endpointId = connectToDevice(requestedEndpoint)
         val id = UUID.randomUUID().toString()
         val future = CompletableFuture<InputStream>()
         pending[id] = endpointId to future
@@ -253,36 +332,70 @@ class NearbyLink(
         }
     }
 
-    /** Connects to [endpointId] unless already connected; both sides may be calling each other. */
-    private fun connect(endpointId: String) {
+    /**
+     * Connects to the device behind [requested] and returns the endpoint connected. Play services
+     * may still report endpoints of a previous session of that device, which never answer: its
+     * endpoints are tried newest first, each for [CONNECT_TIMEOUT_MS].
+     */
+    private fun connectToDevice(requested: String): String {
+        val device = endpointDevices[requested]
+        var failure: Exception? = null
         repeat(CONNECT_ATTEMPTS) { attempt ->
-            if (endpointId in connected) return
-            val future = connecting.computeIfAbsent(endpointId) {
-                CompletableFuture<Unit>().also { future ->
-                    client.requestConnection(localName, endpointId, lifecycle).addOnFailureListener { e ->
-                        if ((e as? ApiException)?.statusCode == ConnectionsStatusCodes.STATUS_ALREADY_CONNECTED_TO_ENDPOINT) {
-                            connected.add(endpointId)
-                            connecting.remove(endpointId, future)
-                            future.complete(Unit)
-                        } else scope.launch {
-                            // The other side's request may be connecting the two right now
-                            delay(CROSSED_REQUEST_GRACE_MS)
-                            connecting.remove(endpointId, future)
-                            future.completeExceptionally(e)
-                        }
+            // Already connected to it, maybe under another endpoint: one connection at a time
+            // (P2P_POINT_TO_POINT), a second request fails with STATUS_OUT_OF_ORDER_API_CALL
+            connected.firstOrNull { it == requested || (device != null && endpointDevices[it] == device) }?.let { return it }
+            val candidates = (
+                endpointSeenAt.entries
+                    .filter { device != null && endpointDevices[it.key] == device }
+                    .sortedByDescending { it.value }
+                    .map { it.key } + requested
+                ).distinct()
+            for (candidate in candidates) {
+                try {
+                    connect(candidate)
+                    return candidate
+                } catch (e: Exception) {
+                    failure = e
+                    Log.i(TAG, "No connection to $candidate: ${e.message}")
+                }
+            }
+            // Busy with another device (one connection at a time): wait for it to finish
+            if (attempt < CONNECT_ATTEMPTS - 1) Thread.sleep(CONNECT_RETRY_MS)
+        }
+        throw IOException("Dispositivo non raggiungibile via Bluetooth", failure)
+    }
+
+    /** One connection attempt to [endpointId]; both sides may be calling each other. */
+    private fun connect(endpointId: String) {
+        if (endpointId in connected) return
+        val future = connecting.computeIfAbsent(endpointId) {
+            CompletableFuture<Unit>().also { future ->
+                // Bluetooth only if either side has the Wi-Fi off: the upgrade to Wi-Fi Direct
+                // the requester asks for would switch the other one's Wi-Fi on
+                val lowPower = bluetoothOnly() || endpointBluetoothOnly[endpointId] == true
+                val options = ConnectionOptions.Builder().setConnectionType(CONNECTION_TYPE).setLowPower(lowPower).build()
+                client.requestConnection(advertisedName(lowPower), endpointId, lifecycle, options).addOnFailureListener { e ->
+                    if ((e as? ApiException)?.statusCode == ConnectionsStatusCodes.STATUS_ALREADY_CONNECTED_TO_ENDPOINT) {
+                        connected.add(endpointId)
+                        connecting.remove(endpointId, future)
+                        future.complete(Unit)
+                    } else scope.launch {
+                        // The other side's request may be connecting the two right now
+                        delay(CROSSED_REQUEST_GRACE_MS)
+                        connecting.remove(endpointId, future)
+                        future.completeExceptionally(e)
                     }
                 }
             }
-            try {
-                future.get(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                return
-            } catch (e: Exception) {
-                connecting.remove(endpointId, future)
-                if (endpointId in connected) return
-                // Busy with another device (one connection at a time): wait for it to finish
-                if (attempt == CONNECT_ATTEMPTS - 1) throw IOException("Dispositivo non raggiungibile via Bluetooth", e)
-                Thread.sleep(CONNECT_RETRY_MS)
-            }
+        }
+        try {
+            future.get(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        } catch (e: Exception) {
+            connecting.remove(endpointId, future)
+            if (endpointId in connected) return
+            // Gives up the pending request, or the next one fails as out of order
+            runCatching { client.disconnectFromEndpoint(endpointId) }
+            throw (e as? ExecutionException)?.cause ?: e
         }
     }
 
@@ -412,6 +525,11 @@ class NearbyLink(
         // Highest bandwidth (Wi-Fi Direct once connected), one connection at a time: fine, they're
         // opened per sync and closed when idle
         private val STRATEGY = Strategy.P2P_POINT_TO_POINT
+        // Never turns the Wi-Fi or Bluetooth on or off: by default Play services switches the
+        // Wi-Fi on for a faster medium, and the device rejoins the network the user left
+        private const val CONNECTION_TYPE = ConnectionType.NON_DISRUPTIVE
+        /** Appended to the endpoint name of a device with the Wi-Fi off. */
+        private const val BLUETOOTH_ONLY_SUFFIX = "~bt"
         private const val REQUEST = "REQ"
         private const val RESPONSE = "RES"
         private const val MAX_HEADER_LINE = 128
@@ -419,11 +537,16 @@ class NearbyLink(
         private const val RETRY_MS = 30_000L
         private const val IDLE_MS = 20_000L
         private const val CONNECT_ATTEMPTS = 3
+        private const val CONNECT_TIMEOUT_MS = 20_000L
         private const val CONNECT_RETRY_MS = 3_000L
         private const val CROSSED_REQUEST_GRACE_MS = 3_000L
         private const val PIPE_CHUNKS = 64
 
-        /** Runtime permissions Nearby Connections needs on this Android version ("Nearby devices", or location before 12L). */
+        /**
+         * Runtime permissions Nearby Connections needs on this Android version: "Nearby devices",
+         * or location before Android 12L. No location after that only because BLUETOOTH_SCAN is
+         * declared neverForLocation (manifest).
+         */
         val permissions: Array<String> = when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(
                 Manifest.permission.BLUETOOTH_SCAN,

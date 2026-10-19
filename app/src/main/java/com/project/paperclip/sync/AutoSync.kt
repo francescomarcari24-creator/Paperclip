@@ -65,6 +65,8 @@ object AutoSync {
     private val _nearby = MutableStateFlow(true)
     /** Whether paired devices are also reached with no shared Wi-Fi, through Nearby. */
     val nearby: StateFlow<Boolean> = _nearby.asStateFlow()
+    /** Bumped when permissions may have been granted: they are no flow, but decide whether to listen. */
+    private val permissionsChanged = MutableStateFlow(0)
 
     private val appVisible = MutableStateFlow(false)
     private val onWifi = MutableStateFlow(false)
@@ -86,7 +88,8 @@ object AutoSync {
 
         scope.launch { _nearby.collect { manager.setNearbyEnabled(it) } }
         scope.launch {
-            combine(_mode, appVisible, onWifi, trusted.devices, _nearby) { mode, visible, wifi, devices, nearby ->
+            val nearbyAllowed = combine(_nearby, permissionsChanged) { nearby, _ -> nearby }
+            combine(_mode, appVisible, onWifi, trusted.devices, nearbyAllowed) { mode, visible, wifi, devices, nearby ->
                 mode != Mode.OFF && (mode == Mode.ALWAYS || visible) && devices.isNotEmpty() &&
                     ((wifi && localNetworkGranted(appContext)) || (nearby && NearbyLink.permissionsGranted(appContext)))
             }.distinctUntilChanged().collectLatest { run ->
@@ -150,7 +153,7 @@ object AutoSync {
         val nearbyUsable = _nearby.value && NearbyLink.permissionsGranted(context)
         if (!wifiUsable && !nearbyUsable) return when {
             onWifi -> "Consenti l'accesso alla rete locale da Sincronizzazione Wi-Fi P2P"
-            _nearby.value -> "Senza Wi-Fi: consenti a Paperclip i dispositivi nelle vicinanze, da Sincronizzazione Wi-Fi P2P"
+            _nearby.value -> "Senza Wi-Fi: consenti a Paperclip i dispositivi nelle vicinanze"
             else -> "Collegati alla stessa rete Wi-Fi dell'altro dispositivo"
         }
         manager.startP2P()
@@ -171,6 +174,34 @@ object AutoSync {
         } finally {
             manager.stopP2P()
         }
+    }
+
+    /**
+     * What is still to be granted for the paired devices to sync: the local network (Android 17+)
+     * and, when [nearby] is on, the Nearby permissions. Empty without paired devices.
+     */
+    fun missingPermissions(context: Context): List<String> {
+        if (TrustedDevices.get(context).devices.value.isEmpty()) return emptyList()
+        return buildList {
+            if (!localNetworkGranted(context)) add(Manifest.permission.ACCESS_LOCAL_NETWORK)
+            if (_nearby.value && !NearbyLink.permissionsGranted(context)) addAll(NearbyLink.permissions)
+        }
+    }
+
+    /**
+     * Asked by itself once (the feed), so the sync without Wi-Fi works without visiting the
+     * settings; afterwards only from the sync button and the settings.
+     */
+    fun shouldAskPermissionsOnce(context: Context): Boolean {
+        if (prefs(context).getBoolean(KEY_PERMISSIONS_ASKED, false) || missingPermissions(context).isEmpty()) return false
+        prefs(context).edit { putBoolean(KEY_PERMISSIONS_ASKED, true) }
+        return true
+    }
+
+    /** After a permission request: start Nearby, or listen at all, if now allowed. */
+    fun onPermissionsChanged(context: Context) {
+        permissionsChanged.value++
+        P2PSyncManager.Instance.get(context).refreshNearby()
     }
 
     fun setNearby(context: Context, enabled: Boolean) {
@@ -223,6 +254,7 @@ object AutoSync {
 
     private const val KEY_MODE = "mode"
     private const val KEY_NEARBY = "nearby"
+    private const val KEY_PERMISSIONS_ASKED = "permissions_asked"
     /** Edits come in bursts (typing saves, tags rewritten): one sync for all of them. */
     private const val CHANGE_DEBOUNCE_MS = 3000L
     /** How long the server stays up after the app leaves the screen ("Con l'app aperta"). */

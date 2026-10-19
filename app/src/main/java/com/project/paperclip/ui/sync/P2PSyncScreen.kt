@@ -124,7 +124,7 @@ fun P2PSyncScreen(
     // Android 17+ they are all "Nearby devices", one dialog
     val localNetworkLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         hasLocalNetwork = localNetworkGranted()
-        p2pSyncManager.refreshNearby()
+        AutoSync.onPermissionsChanged(context)
     }
     fun requestPermissions() {
         val missing = buildList {

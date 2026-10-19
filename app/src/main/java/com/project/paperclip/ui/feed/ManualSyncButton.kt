@@ -1,5 +1,7 @@
 package com.project.paperclip.ui.feed
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -11,6 +13,7 @@ import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,8 +28,12 @@ import com.project.paperclip.sync.AutoSync
 import kotlinx.coroutines.launch
 
 /**
- * Syncs now with the user's paired devices on the same Wi-Fi (AutoSync.syncNow). Shown only
- * once at least one device is paired; spins while syncing. [onResult]: the message to show.
+ * Syncs now with the user's paired devices in reach, on the same Wi-Fi or through Nearby
+ * (AutoSync.syncNow). Shown only once at least one device is paired; spins while syncing.
+ * [onResult]: the message to show.
+ *
+ * Also where the permissions the sync needs are asked: once by itself, since the sync without
+ * Wi-Fi is on by default and would otherwise never get them, then on a tap while missing.
  */
 @Composable
 fun ManualSyncButton(onResult: (String) -> Unit) {
@@ -45,13 +52,35 @@ fun ManualSyncButton(onResult: (String) -> Unit) {
         ).value
     } else 0f
 
+    fun sync() {
+        syncing = true
+        scope.launch {
+            val message = AutoSync.syncNow(context)
+            syncing = false
+            onResult(message)
+        }
+    }
+
+    // Granted or not, a tap goes on with the sync: it says what is missing
+    var syncAfterGrant by remember { mutableStateOf(false) }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        AutoSync.onPermissionsChanged(context)
+        if (syncAfterGrant) sync()
+        syncAfterGrant = false
+    }
+    LaunchedEffect(devices.isNotEmpty()) {
+        if (AutoSync.shouldAskPermissionsOnce(context)) {
+            permissionLauncher.launch(AutoSync.missingPermissions(context).toTypedArray())
+        }
+    }
+
     IconButton(
         onClick = {
-            syncing = true
-            scope.launch {
-                val message = AutoSync.syncNow(context)
-                syncing = false
-                onResult(message)
+            val missing = AutoSync.missingPermissions(context)
+            if (missing.isEmpty()) sync()
+            else {
+                syncAfterGrant = true
+                permissionLauncher.launch(missing.toTypedArray())
             }
         },
         enabled = !syncing
