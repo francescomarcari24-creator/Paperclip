@@ -1,6 +1,7 @@
 package com.project.paperclip.ui
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
@@ -11,7 +12,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
+import com.project.paperclip.backup.BackupPassword
 import com.project.paperclip.data.local.PaperclipDatabase
+import com.project.paperclip.ui.settings.RestorePasswordDialog
 import com.project.paperclip.data.local.UiPreferences
 import com.project.paperclip.data.repository.ArchiveRepository
 import com.project.paperclip.reminder.ReminderScheduler
@@ -83,20 +86,41 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /** A protected backup waiting for its password; [wrong]: the last one tried didn't open it. */
+    private data class PasswordRequest(val uri: Uri, val wrong: Boolean)
+
+    private val pendingBackupPassword = MutableStateFlow<PasswordRequest?>(null)
+
     // Import Launcher
     private val importBackupLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             lifecycleScope.launch {
-                Toast.makeText(this@MainActivity, "Ripristino backup in corso...", Toast.LENGTH_SHORT).show()
-                val success = backupManager.importBackup(uri)
-                if (success) {
-                    Toast.makeText(this@MainActivity, "Backup ripristinato con successo!", Toast.LENGTH_LONG).show()
-                } else {
-                    Toast.makeText(this@MainActivity, "Errore o file di backup non valido", Toast.LENGTH_SHORT).show()
-                }
+                // A backup of this device opens with the password from the settings, without asking
+                val password = if (backupManager.isEncrypted(uri)) BackupPassword.get(this@MainActivity) else null
+                restoreBackup(uri, password, asked = false)
             }
+        }
+    }
+
+    /** [asked]: [password] was typed by the user, so a wrong one is reported in the dialog. */
+    private suspend fun restoreBackup(uri: Uri, password: CharArray?, asked: Boolean) {
+        val encrypted = backupManager.isEncrypted(uri)
+        if (encrypted && password == null) {
+            pendingBackupPassword.value = PasswordRequest(uri, wrong = false)
+            return
+        }
+        Toast.makeText(this, "Ripristino backup in corso...", Toast.LENGTH_SHORT).show()
+        val result = backupManager.importBackup(uri, password)
+        password?.fill(' ')
+        when (result) {
+            BackupManager.ImportResult.SUCCESS ->
+                Toast.makeText(this, "Backup ripristinato con successo!", Toast.LENGTH_LONG).show()
+            BackupManager.ImportResult.PASSWORD_NEEDED, BackupManager.ImportResult.WRONG_PASSWORD ->
+                pendingBackupPassword.value = PasswordRequest(uri, wrong = asked)
+            BackupManager.ImportResult.FAILED ->
+                Toast.makeText(this, "Errore o file di backup non valido", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -159,6 +183,16 @@ class MainActivity : FragmentActivity() {
                     onExportBackupClick = { startExportBackup() },
                     onImportBackupClick = { startImportBackup() }
                 )
+                pendingBackupPassword.collectAsState().value?.let { request ->
+                    RestorePasswordDialog(
+                        wrong = request.wrong,
+                        onConfirm = { password ->
+                            pendingBackupPassword.value = null
+                            lifecycleScope.launch { restoreBackup(request.uri, password, asked = true) }
+                        },
+                        onDismiss = { pendingBackupPassword.value = null }
+                    )
+                }
             }
         }
     }

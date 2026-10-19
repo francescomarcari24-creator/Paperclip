@@ -23,6 +23,35 @@ object ReaderMode {
     /** Colors of the reader page, as CSS values (e.g. "#1C1B1F"). */
     data class Colors(val background: String, val text: String, val secondaryText: String, val link: String)
 
+    enum class Font(val label: String, val css: String) {
+        SERIF("Con grazie", "Georgia, 'Noto Serif', serif"),
+        SANS("Senza grazie", "'Roboto', 'Noto Sans', sans-serif"),
+        MONO("Monospaziato", "'Roboto Mono', 'Noto Sans Mono', monospace")
+    }
+
+    /** Look of the reader page; it lives in CSS variables, so [styleScript] can change it in place. */
+    data class Style(val colors: Colors, val font: Font = Font.SERIF, val lineHeight: Float = 1.65f)
+
+    /**
+     * Script that applies [style] to a page built by [buildHtml] without reloading it, keeping
+     * the scroll position and the highlights. Only where the page has JavaScript on.
+     */
+    fun styleScript(style: Style): String {
+        val values = styleVariables(style).entries.joinToString(",") { (name, value) ->
+            "${JSONObject.quote(name)}:${JSONObject.quote(value)}"
+        }
+        return "(function(v){var s=document.documentElement.style;for(var k in v)s.setProperty(k,v[k]);})({$values});"
+    }
+
+    private fun styleVariables(style: Style): Map<String, String> = mapOf(
+        "--pc-bg" to style.colors.background,
+        "--pc-fg" to style.colors.text,
+        "--pc-fg2" to style.colors.secondaryText,
+        "--pc-link" to style.colors.link,
+        "--pc-font" to style.font.css,
+        "--pc-lh" to String.format(java.util.Locale.ROOT, "%.2f", style.lineHeight)
+    )
+
     @Volatile
     private var readabilitySource: String? = null
 
@@ -99,9 +128,10 @@ object ReaderMode {
     /** Text of the article without markup, for the search. */
     fun plainText(article: Article): String = article.title + "\n" + Jsoup.parse(article.content).text()
 
-    /** Complete HTML page of the article, styled with [colors] and readable line lengths. */
-    fun buildHtml(article: Article, colors: Colors): String {
+    /** Complete HTML page of the article, in [style] and with readable line lengths. */
+    fun buildHtml(article: Article, style: Style): String {
         val meta = listOfNotNull(article.siteName, article.byline).joinToString(" · ")
+        val variables = styleVariables(style).entries.joinToString(" ") { (name, value) -> "$name: $value;" }
         return """
             <!DOCTYPE html>
             <html>
@@ -109,22 +139,24 @@ object ReaderMode {
             <meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <style>
-                html { background: ${colors.background}; }
+                :root { $variables }
+                html { background: var(--pc-bg); }
                 body {
                     margin: 0 auto; padding: 24px 20px 64px; max-width: 680px;
-                    background: ${colors.background}; color: ${colors.text};
-                    font-family: Georgia, 'Noto Serif', serif; font-size: 19px; line-height: 1.65;
+                    background: var(--pc-bg); color: var(--pc-fg);
+                    font-family: var(--pc-font); font-size: 19px; line-height: var(--pc-lh);
                     word-wrap: break-word;
                 }
                 h1 { font-family: sans-serif; font-size: 1.6em; line-height: 1.25; margin: 0 0 8px; }
                 h2, h3, h4 { font-family: sans-serif; line-height: 1.3; }
-                .meta { font-family: sans-serif; font-size: 0.8em; color: ${colors.secondaryText}; margin-bottom: 24px; }
-                a { color: ${colors.link}; }
+                .meta { font-family: sans-serif; font-size: 0.8em; color: var(--pc-fg2); margin-bottom: 24px; }
+                a { color: var(--pc-link); }
                 img, video, iframe, figure, table { max-width: 100%; height: auto; }
                 figure { margin: 16px 0; }
-                figcaption { font-family: sans-serif; font-size: 0.8em; color: ${colors.secondaryText}; }
+                figcaption { font-family: sans-serif; font-size: 0.8em; color: var(--pc-fg2); }
                 pre, code { white-space: pre-wrap; font-size: 0.85em; }
-                blockquote { margin: 16px 0; padding-left: 16px; border-left: 3px solid ${colors.secondaryText}; color: ${colors.secondaryText}; }
+                blockquote { margin: 16px 0; padding-left: 16px; border-left: 3px solid var(--pc-fg2); color: var(--pc-fg2); }
+                .pc-speaking { background: color-mix(in srgb, var(--pc-link) 18%, transparent); border-radius: 4px; }
                 mark.pc-hl { color: #1B1B1B; border-radius: 2px; padding: 1px 0; }
                 mark.pc-note { border-bottom: 2px dashed #1B1B1B; }
             </style>

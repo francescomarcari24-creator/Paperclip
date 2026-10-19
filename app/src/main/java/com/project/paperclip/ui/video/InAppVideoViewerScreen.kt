@@ -27,8 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.TextDecrease
-import androidx.compose.material.icons.filled.TextIncrease
+import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,9 +40,16 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.collectAsState
+import androidx.core.graphics.toColorInt
+import com.project.paperclip.ui.reader.ReaderPreferences
+import com.project.paperclip.ui.reader.ReaderSettings
+import com.project.paperclip.ui.reader.ReaderSettingsSheet
+import com.project.paperclip.ui.reader.readerStyle
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -145,20 +151,20 @@ fun InAppVideoViewerScreen(
     // Reader mode only makes sense for web pages, not for video players
     val readerAvailable = !isDirect && !isSocial && !VideoUrlUtil.isVideoLink(videoPath)
 
-    var readerHtml by remember { mutableStateOf<String?>(null) }
+    var readerArticle by remember { mutableStateOf<ReaderMode.Article?>(null) }
     var isExtracting by remember { mutableStateOf(false) }
-    var readerTextZoom by remember { mutableIntStateOf(100) }
-    val colors = MaterialTheme.colorScheme
-    val readerColors = ReaderMode.Colors(
-        background = colors.surface.toCss(),
-        text = colors.onSurface.toCss(),
-        secondaryText = colors.onSurfaceVariant.toCss(),
-        link = colors.primary.toCss()
-    )
+    val readerPreferences = remember { ReaderPreferences(context) }
+    val readerSettings = readerPreferences.flow.collectAsState(initial = ReaderSettings()).value
+    var showReaderSettings by remember { mutableStateOf(false) }
+    val readerStyle = readerStyle(readerSettings)
+    val readerHtml = readerArticle?.let { article ->
+        remember(article, readerStyle) { ReaderMode.buildHtml(article, readerStyle) }
+    }
+    val scope = rememberCoroutineScope()
 
     fun toggleReader() {
-        if (readerHtml != null) {
-            readerHtml = null
+        if (readerArticle != null) {
+            readerArticle = null
             return
         }
         val webView = webViewInstance ?: return
@@ -167,7 +173,7 @@ fun InAppVideoViewerScreen(
             isExtracting = false
             val article = ReaderMode.parseResult(result)
             if (article != null) {
-                readerHtml = ReaderMode.buildHtml(article, readerColors)
+                readerArticle = article
                 webView.url?.let { onArticleExtracted?.invoke(article, it) }
             } else {
                 Toast.makeText(context, "Modalità lettura non disponibile per questa pagina", Toast.LENGTH_SHORT).show()
@@ -177,7 +183,7 @@ fun InAppVideoViewerScreen(
 
     BackHandler {
         when {
-            readerHtml != null -> readerHtml = null
+            readerArticle != null -> readerArticle = null
             webViewInstance?.canGoBack() == true -> webViewInstance?.goBack()
             else -> onBackClick()
         }
@@ -206,11 +212,8 @@ fun InAppVideoViewerScreen(
                 },
                 actions = {
                     if (readerHtml != null) {
-                        IconButton(onClick = { readerTextZoom = (readerTextZoom - READER_ZOOM_STEP).coerceAtLeast(READER_ZOOM_MIN) }) {
-                            Icon(Icons.Default.TextDecrease, contentDescription = "Testo più piccolo", tint = Color.White)
-                        }
-                        IconButton(onClick = { readerTextZoom = (readerTextZoom + READER_ZOOM_STEP).coerceAtMost(READER_ZOOM_MAX) }) {
-                            Icon(Icons.Default.TextIncrease, contentDescription = "Testo più grande", tint = Color.White)
+                        IconButton(onClick = { showReaderSettings = true }) {
+                            Icon(Icons.Default.FormatSize, contentDescription = "Aspetto del testo", tint = Color.White)
                         }
                     }
                     if (readerAvailable) {
@@ -225,7 +228,7 @@ fun InAppVideoViewerScreen(
                     }
                     if (!isDirect) {
                         IconButton(onClick = {
-                            readerHtml = null
+                            readerArticle = null
                             webViewInstance?.reload()
                         }) {
                             Icon(Icons.Default.Refresh, contentDescription = "Ricarica", tint = Color.White)
@@ -388,10 +391,10 @@ fun InAppVideoViewerScreen(
                         ReaderView(
                             html = html,
                             baseUrl = webViewInstance?.url ?: pageUrl,
-                            textZoom = readerTextZoom,
-                            backgroundColor = colors.surface,
+                            textZoom = readerSettings.textZoom,
+                            backgroundColor = readerStyle.colors.background,
                             onLinkClick = { url ->
-                                readerHtml = null
+                                readerArticle = null
                                 webViewInstance?.loadUrl(url)
                             },
                             modifier = Modifier.fillMaxSize()
@@ -401,15 +404,27 @@ fun InAppVideoViewerScreen(
             }
         }
     }
+
+    if (showReaderSettings) {
+        ReaderSettingsSheet(
+            settings = readerSettings,
+            onChange = { scope.launch { readerPreferences.set(it) } },
+            onDismiss = { showReaderSettings = false }
+        )
+    }
 }
 
-/** Script-free WebView showing the article extracted by [ReaderMode]. */
+/**
+ * Script-free WebView showing the article extracted by [ReaderMode]. With no scripts, a new
+ * [html] (the reader style changed) is loaded again.
+ */
 @Composable
 fun ReaderView(
     html: String,
     baseUrl: String,
     textZoom: Int,
-    backgroundColor: Color,
+    /** CSS color of the page, shown before it loads. */
+    backgroundColor: String,
     onLinkClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -417,7 +432,8 @@ fun ReaderView(
     AndroidView(
         factory = { ctx ->
             WebView(ctx).apply {
-                setBackgroundColor(backgroundColor.toArgb())
+                tag = html
+                setBackgroundColor(backgroundColor.toColorInt())
                 // The article is static: no scripts, no access to the device
                 settings.javaScriptEnabled = false
                 settings.allowFileAccess = false
@@ -436,7 +452,14 @@ fun ReaderView(
                 loadDataWithBaseURL(baseUrl, html, "text/html", "utf-8", null)
             }
         },
-        update = { it.settings.textZoom = textZoom },
+        update = { webView ->
+            webView.settings.textZoom = textZoom
+            if (webView.tag != html) {
+                webView.tag = html
+                webView.setBackgroundColor(backgroundColor.toColorInt())
+                webView.loadDataWithBaseURL(baseUrl, html, "text/html", "utf-8", null)
+            }
+        },
         onRelease = { it.destroyCompletely() },
         modifier = modifier
     )
@@ -452,6 +475,3 @@ private fun WebView.destroyCompletely() {
 
 internal fun Color.toCss(): String = String.format(Locale.ROOT, "#%06X", toArgb() and 0xFFFFFF)
 
-internal const val READER_ZOOM_STEP = 15
-internal const val READER_ZOOM_MIN = 70
-internal const val READER_ZOOM_MAX = 200

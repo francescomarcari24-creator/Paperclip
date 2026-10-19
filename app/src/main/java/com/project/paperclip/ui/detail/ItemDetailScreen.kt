@@ -118,6 +118,16 @@ import com.project.paperclip.reminder.ReminderScheduler
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.OfflinePin
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.CircularProgressIndicator
+import com.project.paperclip.content.AudioTranscriber
+import com.project.paperclip.data.model.ItemContent
+import com.project.paperclip.readaloud.ReadAloud
+import com.project.paperclip.readaloud.ReadAloudBar
+import com.project.paperclip.readaloud.ReadAloudText
+import com.project.paperclip.ui.reader.ReadingProgress
 import androidx.compose.material3.FilterChip
 import androidx.compose.ui.text.AnnotatedString
 import com.project.paperclip.content.ContentIndexer
@@ -188,6 +198,28 @@ fun ItemDetailScreen(
         offlineScrollTo = highlightId
         showOfflineReader = true
         currentItem?.let(mainViewModel::markOpened)
+    }
+
+    // "40%": read again when coming back from the reader
+    val offlineProgress = remember(showOfflineReader, itemId) { ReadingProgress.label(ReadingProgress.get(context, itemId)) }
+
+    val readAloud by ReadAloud.state.collectAsState()
+    val readingThis = readAloud?.takeIf { it.itemId == itemId }
+    // The article of a link (its offline copy) or the text of a note; hidden while it is being read
+    val listenToItem: (() -> Unit)? = currentItem?.takeIf { readingThis == null }?.let { item ->
+        when {
+            item.itemType == ItemType.LINK && offlineArticle != null -> {
+                {
+                    // As the reader shows it, so the reader can mark the block being read
+                    val shown = ReaderMode.scriptFree(offlineArticle, item.contentUrl ?: "about:blank")
+                    ReadAloud.start(context, item.id, item.title.ifBlank { offlineArticle.title }, ReadAloudText.fromArticle(shown))
+                }
+            }
+            item.itemType == ItemType.NOTE && !item.description.isNullOrBlank() -> {
+                { ReadAloud.start(context, item.id, item.title, ReadAloudText.fromNote(item.title, item.description)) }
+            }
+            else -> null
+        }
     }
 
     var showReminderDialog by remember { mutableStateOf(false) }
@@ -279,6 +311,7 @@ fun ItemDetailScreen(
 
     if (showOfflineReader && offlineArticle != null) {
         OfflineReaderScreen(
+            itemId = itemId,
             article = offlineArticle,
             url = currentItem?.contentUrl,
             highlights = remember(currentItem?.highlightsJson) { ArticleHighlight.fromJson(currentItem?.highlightsJson) },
@@ -378,6 +411,7 @@ fun ItemDetailScreen(
                 }
             )
         },
+        bottomBar = { readingThis?.let { ReadAloudBar(it) } },
         floatingActionButton = {
             if (currentItem != null && currentItem.itemType in GALLERY_TYPES) {
                 ExtendedFloatingActionButton(
@@ -524,6 +558,7 @@ fun ItemDetailScreen(
                             DetailHeader(details, folderPath)
                             Spacer(modifier = Modifier.height(16.dp))
                             DetailTitle(item, showDescription = item.itemType != ItemType.NOTE)
+                            if (item.itemType == ItemType.NOTE) listenToItem?.let { ListenButton(it) }
                             ReadStateChip(item, onToggle = { mainViewModel.setRead(item, item.isUnread) })
                             if (item.itemType == ItemType.LINK) {
                                 Spacer(modifier = Modifier.height(20.dp))
@@ -531,6 +566,8 @@ fun ItemDetailScreen(
                                     url = item.contentUrl,
                                     onOpenInApp = ::openInApp,
                                     onOpenOffline = if (offlineArticle != null) ({ openOffline() }) else null,
+                                    offlineProgress = offlineProgress,
+                                    onListen = listenToItem,
                                     onOpenedExternally = { mainViewModel.markOpened(item) },
                                     broken = brokenLinks[item.id] == item.contentUrl
                                 )
@@ -540,6 +577,7 @@ fun ItemDetailScreen(
                                 Spacer(modifier = Modifier.height(20.dp))
                                 PdfActions(item, onOpenPage = { openPdf(it) })
                             }
+                            if (item.itemType == ItemType.AUDIO) TranscriptCard(item, itemContent)
                             DetailTags(details)
                             // Room for the "Salva in Galleria" button
                             if (item.itemType in GALLERY_TYPES) Spacer(modifier = Modifier.height(72.dp))
@@ -558,6 +596,7 @@ fun ItemDetailScreen(
                         Spacer(modifier = Modifier.height(16.dp))
 
                         DetailTitle(item)
+                        if (item.itemType == ItemType.NOTE) listenToItem?.let { ListenButton(it) }
 
                         ReadStateChip(item, onToggle = { mainViewModel.setRead(item, item.isUnread) })
 
@@ -610,6 +649,8 @@ fun ItemDetailScreen(
                                     url = item.contentUrl,
                                     onOpenInApp = ::openInApp,
                                     onOpenOffline = if (offlineArticle != null) ({ openOffline() }) else null,
+                                    offlineProgress = offlineProgress,
+                                    onListen = listenToItem,
                                     onOpenedExternally = { mainViewModel.markOpened(item) },
                                     broken = brokenLinks[item.id] == item.contentUrl
                                 )
@@ -710,6 +751,8 @@ fun ItemDetailScreen(
 
                             ItemType.AUDIO -> {
                                 AudioPlayerCard(item, audioPlayerManager)
+                                Spacer(modifier = Modifier.height(12.dp))
+                                TranscriptCard(item, itemContent)
                             }
 
                             ItemType.CHECKLIST -> {
@@ -1146,7 +1189,11 @@ private fun LinkActions(
     onOpenOffline: (() -> Unit)?,
     onOpenedExternally: () -> Unit,
     /** Found not working by the weekly check (LinkChecker). */
-    broken: Boolean = false
+    broken: Boolean = false,
+    /** How far the offline copy was read, e.g. "40%"; null: not started or finished. */
+    offlineProgress: String? = null,
+    /** Reads the offline copy aloud; null without one, or while it is being read. */
+    onListen: (() -> Unit)? = null
 ) {
     if (url.isNullOrBlank()) return
     val context = LocalContext.current
@@ -1206,8 +1253,13 @@ private fun LinkActions(
         ) {
             Icon(Icons.Default.OfflinePin, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Leggi Copia Offline")
+            Text(if (offlineProgress != null) "Riprendi Copia Offline ($offlineProgress)" else "Leggi Copia Offline")
         }
+    }
+
+    if (onListen != null) {
+        Spacer(modifier = Modifier.height(8.dp))
+        ListenButton(onListen)
     }
 
     Spacer(modifier = Modifier.height(8.dp))
@@ -1236,6 +1288,94 @@ private fun LinkActions(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
+}
+
+/**
+ * The text of a recording (AudioTranscriber), or the button that makes it. Stored as the item's
+ * extracted content, so the search finds it.
+ */
+@Composable
+private fun TranscriptCard(item: ArchiveItem, content: ItemContent?) {
+    val context = LocalContext.current
+    val status by AudioTranscriber.status.collectAsState()
+    val running = item.id in status.running
+    val error = status.errors[item.id]
+    val transcript = content?.takeIf { it.sourceKey == item.contentUrl }?.text
+    if (transcript == null && !AudioTranscriber.isSupported) return
+
+    // Speech recognizers check the microphone permission even when they read a file
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            AudioTranscriber.start(context, item)
+        } else {
+            Toast.makeText(context, "Senza il permesso del microfono non si può trascrivere", Toast.LENGTH_LONG).show()
+        }
+    }
+    fun transcribe() {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            AudioTranscriber.start(context, item)
+        } else {
+            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Subtitles, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.width(12.dp))
+                Text("Trascrizione", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                if (transcript != null && !running && AudioTranscriber.isSupported) {
+                    TextButton(onClick = ::transcribe) { Text("Rifai") }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            when {
+                running -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        "Trascrizione in corso… Può durare quanto la registrazione, anche se esci da qui.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                transcript != null -> SelectionContainer {
+                    Text(transcript, style = MaterialTheme.typography.bodyMedium)
+                }
+                else -> {
+                    Text(
+                        "Trasforma la registrazione in testo con il riconoscimento vocale del dispositivo. Il testo si potrà cercare.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(onClick = ::transcribe, shape = RoundedCornerShape(12.dp)) { Text("Trascrivi") }
+                }
+            }
+            if (error != null && !running) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+}
+
+/** "Ascolta": reads the article or the note aloud (ReadAloud). */
+@Composable
+private fun ListenButton(onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Icon(Icons.Default.Headphones, contentDescription = null)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text("Ascolta")
+    }
 }
 
 @Composable

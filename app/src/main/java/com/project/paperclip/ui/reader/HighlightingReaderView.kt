@@ -16,11 +16,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.graphics.toColorInt
 import com.project.paperclip.data.model.ArticleHighlight
+import com.project.paperclip.readaloud.ReadAloudText
 import com.project.paperclip.util.AdBlocker
+import com.project.paperclip.util.ReaderMode
 import org.json.JSONObject
 import org.json.JSONTokener
 
@@ -34,6 +35,28 @@ class ReaderHighlighter internal constructor(private val webView: WebView) {
 
     fun scrollTo(id: String) {
         webView.evaluateJavascript("pc.scrollTo(${JSONObject.quote(id)})", null)
+    }
+
+    /**
+     * Marks the block being read aloud and keeps it in view: [index] in `ReadAloud.blocks` order,
+     * -1 to clear the mark.
+     */
+    fun markSpoken(index: Int) {
+        webView.evaluateJavascript(
+            """
+            (function(i){
+                var sel=${JSONObject.quote(ReadAloudText.BLOCK_SELECTOR)};
+                var old=document.querySelectorAll('.pc-speaking');
+                for(var j=0;j<old.length;j++)old[j].classList.remove('pc-speaking');
+                if(i<0)return;
+                var all=document.getElementById('pc-article').querySelectorAll(sel);
+                var blocks=[].filter.call(all,function(e){return !e.querySelector(sel)&&e.textContent.trim().length>0;});
+                var el=blocks[i];
+                if(el){el.classList.add('pc-speaking');el.scrollIntoView({block:'center',behavior:'smooth'});}
+            })($index);
+            """.trimIndent(),
+            null
+        )
     }
 }
 
@@ -51,17 +74,23 @@ fun HighlightingReaderView(
     html: String,
     baseUrl: String,
     textZoom: Int,
-    backgroundColor: Color,
+    /** Applied in place when it changes: the page is built once from [html]. */
+    style: ReaderMode.Style,
     onLinkClick: (String) -> Unit,
     onSelect: (SelectedPassage, withNote: Boolean) -> Unit,
     onHighlightClick: (String) -> Unit,
     onReady: (ReaderHighlighter) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Fraction of the page to scroll to once loaded (where the reading stopped). */
+    initialProgress: Float? = null,
+    /** How far down the page the reader is, from 0 to 1, as it scrolls. */
+    onProgress: (Float) -> Unit = {}
 ) {
     val currentOnLinkClick by rememberUpdatedState(onLinkClick)
     val currentOnSelect by rememberUpdatedState(onSelect)
     val currentOnHighlightClick by rememberUpdatedState(onHighlightClick)
     val currentOnReady by rememberUpdatedState(onReady)
+    val currentOnProgress by rememberUpdatedState(onProgress)
     AndroidView(
         factory = { ctx ->
             SelectionMenuWebView(ctx) { webView, withNote, done ->
@@ -71,7 +100,14 @@ fun HighlightingReaderView(
                     done()
                 }
             }.apply {
-                setBackgroundColor(backgroundColor.toArgb())
+                tag = style
+                setBackgroundColor(style.colors.background.toColorInt())
+                setOnScrollChangeListener { view, _, scrollY, _, _ ->
+                    val webView = view as WebView
+                    // The page has initial-scale=1: a CSS pixel is a dp
+                    val scrollable = webView.contentHeight * resources.displayMetrics.density - webView.height
+                    if (scrollable > 0) currentOnProgress((scrollY / scrollable).coerceIn(0f, 1f))
+                }
                 settings.javaScriptEnabled = true
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
@@ -92,12 +128,25 @@ fun HighlightingReaderView(
 
                     override fun onPageFinished(view: WebView, url: String?) {
                         view.evaluateJavascript(script) { currentOnReady(ReaderHighlighter(view)) }
+                        initialProgress?.takeIf { it > 0f }?.let { fraction ->
+                            view.evaluateJavascript(
+                                "window.scrollTo(0, $fraction * (document.documentElement.scrollHeight - window.innerHeight))",
+                                null
+                            )
+                        }
                     }
                 }
                 loadDataWithBaseURL(baseUrl, html, "text/html", "utf-8", null)
             }
         },
-        update = { it.settings.textZoom = textZoom },
+        update = { webView ->
+            webView.settings.textZoom = textZoom
+            if (webView.tag != style) {
+                webView.tag = style
+                webView.setBackgroundColor(style.colors.background.toColorInt())
+                webView.evaluateJavascript(ReaderMode.styleScript(style), null)
+            }
+        },
         onRelease = {
             it.stopLoading()
             (it.parent as? ViewGroup)?.removeView(it)

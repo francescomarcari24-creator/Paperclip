@@ -82,7 +82,7 @@ class InAppBrowserTest {
             siteName = "Sito \"Test\"",
             content = "<p>Corpo</p>"
         )
-        val html = ReaderMode.buildHtml(article, ReaderMode.Colors("#FFFFFF", "#000000", "#555555", "#0000FF"))
+        val html = ReaderMode.buildHtml(article, ReaderMode.Style(ReaderMode.Colors("#FFFFFF", "#000000", "#555555", "#0000FF")))
         assertTrue(html.contains("<h1>&lt;script&gt;alert(1)&lt;/script&gt; &amp; co</h1>"))
         assertTrue(html.contains("Sito &quot;Test&quot;"))
         assertFalse(html.contains("<script>"))

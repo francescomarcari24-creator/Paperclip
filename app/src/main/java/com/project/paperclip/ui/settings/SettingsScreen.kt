@@ -396,7 +396,15 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            BackupPasswordCard()
+
+            Spacer(modifier = Modifier.height(12.dp))
+
             ImportCard()
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            ExportCard()
         }
 
         if (showPinDialog) {
