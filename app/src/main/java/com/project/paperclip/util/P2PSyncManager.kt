@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.File
@@ -266,9 +267,11 @@ class P2PSyncManager private constructor(
     private val syncMutex = Mutex()
 
     /** [syncWithPeer], waiting for it; false if it failed or [peer] is not paired. */
-    suspend fun syncNow(peer: PeerDevice): Boolean {
-        val trusted = trustedDevices.byId(peer.deviceId) ?: return false
-        return syncMutex.withLock {
+    // On IO whatever the caller: from the feed's button it runs on the main thread, where the
+    // sockets throw NetworkOnMainThreadException
+    suspend fun syncNow(peer: PeerDevice): Boolean = withContext(Dispatchers.IO) {
+        val trusted = trustedDevices.byId(peer.deviceId) ?: return@withContext false
+        syncMutex.withLock {
             _isSyncing.value = true
             _statusMessage.value = "Sincronizzazione in corso con ${peer.name}..."
             try {
@@ -290,7 +293,7 @@ class P2PSyncManager private constructor(
                 true
             } catch (e: Exception) {
                 Log.w("P2PSync", "Sync with ${peer.name} failed", e)
-                _statusMessage.value = "Errore di sincronizzazione: ${e.localizedMessage}"
+                _statusMessage.value = "Errore di sincronizzazione: ${e.localizedMessage ?: e.javaClass.simpleName}"
                 false
             } finally {
                 _isSyncing.value = false
