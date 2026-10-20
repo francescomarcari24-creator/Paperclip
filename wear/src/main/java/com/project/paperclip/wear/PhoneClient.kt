@@ -94,9 +94,14 @@ class PhoneClient(context: Context) {
             .also { cachedPhone = it }
     }
 
-    suspend fun loadFeed(): FeedResult = try {
+    suspend fun loadFeed(): FeedResult = loadItems(PATH_FEED, JSONObject())
+
+    /** The items the phone's own search finds for [query]: title, text, links and extracted text. */
+    suspend fun search(query: String): FeedResult = loadItems(PATH_SEARCH, JSONObject().put("query", query))
+
+    private suspend fun loadItems(path: String, body: JSONObject): FeedResult = try {
         val phone = findPhone() ?: return FeedResult.NoPhone
-        val json = send(phone, PATH_FEED, JSONObject())
+        val json = send(phone, path, body)
         if (json.optBoolean("locked")) {
             FeedResult.Locked
         } else {
@@ -305,6 +310,7 @@ class PhoneClient(context: Context) {
         const val PATH_ADD = "/paperclip/add"
         const val PATH_UPDATE = "/paperclip/update"
         const val PATH_GLANCE = "/paperclip/glance"
+        const val PATH_SEARCH = "/paperclip/search"
         /** Channel path to play an audio item: the prefix, the trusted segment if any, its id. */
         const val PATH_PLAY_PREFIX = "/paperclip/play/"
         private const val PLAYBACK_PREFIX = "playback_"

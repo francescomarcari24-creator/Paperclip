@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Notifications
@@ -65,6 +67,8 @@ fun ItemDetailScreen(
     var item by remember { mutableStateOf<WearItemDetail?>(null) }
     var loaded by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    // The phone is reading this item aloud (asked from here)
+    var reading by remember { mutableStateOf(false) }
 
     LaunchedEffect(itemId, reloadKey) {
         item = phoneClient.loadItem(itemId)
@@ -150,6 +154,22 @@ fun ItemDetailScreen(
                             onClick = { editText("Nuovo testo della nota") },
                             icon = { Icon(Icons.Default.Edit, contentDescription = null) },
                             label = { Text("Modifica testo") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                if (current.type == "NOTE" || current.type == "CHECKLIST") {
+                    item {
+                        FilledTonalButton(
+                            onClick = {
+                                scope.launch {
+                                    val ok = phoneClient.update(itemId, if (reading) "readAloudStop" else "readAloud")
+                                    if (ok) reading = !reading
+                                    else Toast.makeText(context, "Telefono non raggiungibile", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            icon = { Icon(if (reading) Icons.Default.Close else Icons.Default.PlayArrow, contentDescription = null) },
+                            label = { Text(if (reading) "Ferma lettura" else "Leggi sul telefono") },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }

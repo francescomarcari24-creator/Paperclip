@@ -56,7 +56,12 @@ object ReadAloud {
         appContext = context.applicationContext
         language = ReadAloudText.guessLanguage(segments.take(30).joinToString(" ") { it.text })
         _state.value = State(itemId, title, segments, fromIndex.coerceIn(segments.indices), playing = true, speed = savedSpeed(context))
-        ContextCompat.startForegroundService(appContext, ReadAloudService.intent(appContext))
+        // From the background (the watch asked for it) Android may refuse the service: the reading
+        // still starts, only without its notification
+        try {
+            ContextCompat.startForegroundService(appContext, ReadAloudService.intent(appContext))
+        } catch (_: RuntimeException) {
+        }
         val engine = tts
         if (engine == null) {
             ttsReady = false

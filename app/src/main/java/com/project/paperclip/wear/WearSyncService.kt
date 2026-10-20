@@ -17,6 +17,8 @@ import com.project.paperclip.data.model.ArchiveItem
 import com.project.paperclip.data.model.ChecklistItem
 import com.project.paperclip.data.model.ItemType
 import com.project.paperclip.data.repository.ArchiveRepository
+import com.project.paperclip.readaloud.ReadAloud
+import com.project.paperclip.readaloud.ReadAloudText
 import com.project.paperclip.reminder.ReminderScheduler
 import com.project.paperclip.security.SecurityPreferences
 import com.project.paperclip.util.FileStorageManager
@@ -30,6 +32,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -55,6 +58,9 @@ class WearSyncService : WearableListenerService() {
                 } else {
                     when (path) {
                         PATH_FEED -> feed()
+                        PATH_SEARCH -> body.optString("query").trim().let { query ->
+                            if (query.isEmpty()) JSONObject().put("locked", false).put("items", JSONArray()) else feed(query)
+                        }
                         PATH_ITEM -> item(body.getLong("id"))
                         PATH_ADD -> add(body)
                         PATH_UPDATE -> update(body)
@@ -219,10 +225,11 @@ class WearSyncService : WearableListenerService() {
         }
     }
 
-    private suspend fun feed(): JSONObject {
+    /** The feed, or with [query] the items the phone's own search finds (title, text, links, extracted text). */
+    private suspend fun feed(query: String? = null): JSONObject {
         val items = JSONArray()
         // Same order as the phone feed: pinned first, newest first; archived items excluded
-        repository.getFilteredItemsFlow().first()
+        repository.getFilteredItemsFlow(query = query).first()
             .filter { it.item.itemType !in PHONE_ONLY_TYPES && !it.item.isPrivate }
             .take(MAX_FEED_ITEMS)
             .forEach { details ->
@@ -307,6 +314,16 @@ class WearSyncService : WearableListenerService() {
                 repository.updateItem(updated)
                 ReminderScheduler(applicationContext).schedule(updated)
             }
+            // The phone speaks it, as from its own detail screen
+            "readAloud" -> {
+                val text = if (item.itemType == ItemType.CHECKLIST) {
+                    converters.toChecklistItems(item.checklistJson).joinToString("\n") { it.text }
+                } else item.description?.let(RichText::strip)
+                val segments = ReadAloudText.fromNote(item.title, text)
+                if (segments.isEmpty()) return JSONObject().put("ok", false).put("error", "empty")
+                withContext(Dispatchers.Main) { ReadAloud.start(applicationContext, item.id, item.title, segments) }
+            }
+            "readAloudStop" -> withContext(Dispatchers.Main) { ReadAloud.stop() }
             // To the trash, as on the phone: its files stay until it is deleted for good
             "delete" -> {
                 repository.setItemsTrashed(listOf(item.id), trashed = true)
@@ -339,6 +356,8 @@ class WearSyncService : WearableListenerService() {
         const val PATH_ITEM = "/paperclip/item"
         const val PATH_ADD = "/paperclip/add"
         const val PATH_UPDATE = "/paperclip/update"
+        /** Search by "query": answers like the feed, with the matching items. */
+        const val PATH_SEARCH = "/paperclip/search"
         /** Summary for the watch face complications. */
         const val PATH_GLANCE = "/paperclip/glance"
         /** Channel opened by the watch to play an audio item: the prefix plus [trusted/]<id>. */

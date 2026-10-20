@@ -1,5 +1,6 @@
 package com.project.paperclip.wear.ui
 
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -86,6 +88,9 @@ private const val ROUTE_HOME = "home"
 private const val ROUTE_ITEM = "item/{id}"
 private const val ROUTE_REMINDER = "reminder/{id}"
 private const val ROUTE_RECORD = "record"
+private const val ROUTE_SEARCH = "search/{query}"
+private const val SEARCH_LABEL = "Cosa cerchi?"
+private const val DICTATION_LABEL = "Detta la nota"
 private const val AUDIO_ITEM_DELAY_MS = 1_500L
 private const val NOTE_LABEL = "Testo della nota"
 private const val CHECKLIST_LABEL = "Prima voce della lista"
@@ -149,6 +154,12 @@ fun PaperclipWearApp(
                 composable(ROUTE_HOME) {
                     val pagerState = rememberPagerState(pageCount = { PAGE_COUNT })
                     val addFromTile = pendingAdd?.takeIf { it == "NOTE" || it == "CHECKLIST" }
+                    // Search by voice; a watch without a recognizer gets the keyboard field instead
+                    val typeSearch = rememberTextInput { navController.navigate("search/" + Uri.encode(it)) }
+                    val voiceSearch = rememberVoiceInput(
+                        onText = { navController.navigate("search/" + Uri.encode(it)) },
+                        onUnavailable = typeSearch
+                    )
                     LaunchedEffect(addFromTile) {
                         if (addFromTile != null) pagerState.scrollToPage(PAGE_ADD)
                     }
@@ -159,7 +170,8 @@ fun PaperclipWearApp(
                                     PAGE_FEED -> FeedPage(
                                         feed = feed,
                                         onRetry = { feed = null; refresh() },
-                                        onOpen = { id -> navController.navigate("item/$id") }
+                                        onOpen = { id -> navController.navigate("item/$id") },
+                                        onSearch = { voiceSearch(SEARCH_LABEL) }
                                     )
                                     PAGE_ADD -> AddPage(
                                         phoneClient,
@@ -193,6 +205,14 @@ fun PaperclipWearApp(
                         onClosed = { navController.popBackStack() }
                     )
                 }
+                composable(ROUTE_SEARCH, arguments = listOf(navArgument("query") { type = NavType.StringType })) { entry ->
+                    val query = entry.arguments?.getString("query") ?: return@composable
+                    SearchResultsScreen(
+                        query = query,
+                        phoneClient = phoneClient,
+                        onOpen = { id -> navController.navigate("item/$id") }
+                    )
+                }
                 composable(ROUTE_RECORD) {
                     RecordAudioScreen(
                         phoneClient = phoneClient,
@@ -224,7 +244,7 @@ fun PaperclipWearApp(
 }
 
 @Composable
-private fun FeedPage(feed: FeedResult?, onRetry: () -> Unit, onOpen: (Long) -> Unit) {
+private fun FeedPage(feed: FeedResult?, onRetry: () -> Unit, onOpen: (Long) -> Unit, onSearch: () -> Unit) {
     val listState = rememberTransformingLazyColumnState()
     ScreenScaffold(scrollState = listState) { contentPadding ->
         when (feed) {
@@ -238,6 +258,14 @@ private fun FeedPage(feed: FeedResult?, onRetry: () -> Unit, onOpen: (Long) -> U
                 modifier = Modifier.fillMaxSize()
             ) {
                 item { ListHeader { Text("Paperclip") } }
+                item {
+                    FilledTonalButton(
+                        onClick = onSearch,
+                        icon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        label = { Text("Cerca") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 if (feed.items.isEmpty()) {
                     item { Text("Nessun elemento", textAlign = TextAlign.Center) }
                 }
@@ -282,6 +310,8 @@ private fun AddPage(
     }
     val newNote = rememberTextInput { save("NOTE", it) }
     val newChecklist = rememberTextInput { save("CHECKLIST", it) }
+    // Dictation straight into a note's text; a watch without a recognizer gets the keyboard field
+    val dictateNote = rememberVoiceInput(onText = { save("NOTE", it) }, onUnavailable = newNote)
     LaunchedEffect(autoAdd) {
         when (autoAdd) {
             "NOTE" -> newNote(NOTE_LABEL)
@@ -316,9 +346,17 @@ private fun AddPage(
                 }
                 item {
                     FilledTonalButton(
+                        onClick = { dictateNote(DICTATION_LABEL) },
+                        icon = { Icon(MicIcon, contentDescription = null) },
+                        label = { Text("Detta nota") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                item {
+                    FilledTonalButton(
                         onClick = onRecord,
                         icon = { Icon(MicIcon, contentDescription = null) },
-                        label = { Text("Audio") },
+                        label = { Text("Registra audio") },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
