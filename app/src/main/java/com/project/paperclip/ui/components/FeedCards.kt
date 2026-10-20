@@ -394,8 +394,16 @@ fun FeedCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
+                    Column(modifier = Modifier.weight(1f)) {
+                    // Title, on the same line as the pin and the menu
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (itemWithDetails.folder != null || item.isUnread || linkBroken) Row(
+                        modifier = Modifier.padding(top = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (itemWithDetails.folder != null) {
@@ -447,6 +455,7 @@ fun FeedCard(
                                 maxLines = 1
                             )
                         }
+                    }
                     }
 
                     if (selectionMode) {
@@ -544,18 +553,8 @@ fun FeedCard(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
-
-                // Title
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-
                 if (!item.description.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = remember(item.description) { RichText.render(item.description) },
                         style = MaterialTheme.typography.bodyMedium,
