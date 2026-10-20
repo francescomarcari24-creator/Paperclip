@@ -353,6 +353,12 @@ fun FeedScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         FilterPill(
+                            selected = selectedType == null,
+                            onClick = { viewModel.selectedType.value = null },
+                            label = "Tutti",
+                            leadingIcon = if (selectedType == null) Icons.Filled.Apps else Icons.Outlined.Apps
+                        )
+                        FilterPill(
                             selected = pinnedOnly,
                             onClick = { viewModel.pinnedOnly.value = !pinnedOnly },
                             label = "Fissati",
@@ -363,12 +369,6 @@ fun FeedScreen(
                             onClick = { viewModel.unreadOnly.value = !unreadOnly },
                             label = "Da leggere",
                             leadingIcon = if (unreadOnly) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder
-                        )
-                        FilterPill(
-                            selected = selectedType == null,
-                            onClick = { viewModel.selectedType.value = null },
-                            label = "Tutti",
-                            leadingIcon = if (selectedType == null) Icons.Filled.Apps else Icons.Outlined.Apps
                         )
                         TYPE_FILTERS.forEach { (type, label, icon, selectedIcon) ->
                             FilterPill(
