@@ -172,7 +172,7 @@ fun FeedCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(6.dp)
+            .padding(3.dp)
             .clip(CARD_SHAPE)
             .then(
                 if (isSelected) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, CARD_SHAPE)
@@ -205,7 +205,7 @@ fun FeedCard(
                             contentDescription = null,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(180.dp),
+                                .height(130.dp),
                             contentScale = ContentScale.Crop
                         )
                     }
@@ -216,7 +216,7 @@ fun FeedCard(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(180.dp)
+                                .height(130.dp)
                                 .background(Color.Black)
                                 .combinedClickable(onLongClick = onLongClick) {
                                     if (onOpenVideo != null && !selectionMode) {
@@ -264,7 +264,7 @@ fun FeedCard(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(160.dp)
+                                .height(120.dp)
                                 .combinedClickable(onLongClick = onLongClick) {
                                     if (onOpenVideo != null && !selectionMode && !item.contentUrl.isNullOrBlank()) {
                                         onOpenVideo(item.contentUrl, item.title)
@@ -332,7 +332,7 @@ fun FeedCard(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(180.dp)
+                                .height(130.dp)
                                 .background(Color.White)
                         ) {
                             AsyncImage(
@@ -387,7 +387,7 @@ fun FeedCard(
             }
 
             // Card Body Content
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(modifier = Modifier.padding(12.dp)) {
                 // Header Row: Folder Badge / Pin / Options
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -560,7 +560,7 @@ fun FeedCard(
                         text = remember(item.description) { RichText.render(item.description) },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 4,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
