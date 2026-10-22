@@ -1,6 +1,5 @@
 package com.project.paperclip.ui.settings
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -53,11 +52,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,8 +71,11 @@ import com.project.paperclip.ui.components.AppTopBar
 import com.project.paperclip.ui.components.readableWidth
 import kotlinx.coroutines.launch
 
-/** The screens reachable from the settings list; null is the list itself. */
-private enum class SettingsSection(val title: String) {
+/**
+ * The screens reachable from the settings list; null is the list itself. Each one is its own
+ * navigation destination (`settings?section=<name>`), so it gets the app's screen transitions.
+ */
+enum class SettingsSection(val title: String) {
     APPEARANCE("Aspetto"),
     SECURITY("Sicurezza e privacy"),
     CONTENT("Feed e contenuti"),
@@ -93,6 +93,8 @@ fun SettingsScreen(
     onAccentColorChange: (AccentColor) -> Unit,
     securityManager: SecurityManager,
     securityPreferences: SecurityPreferences,
+    section: SettingsSection?,
+    onOpenSection: (SettingsSection) -> Unit,
     onBackClick: () -> Unit,
     onExportBackupClick: () -> Unit,
     onImportBackupClick: () -> Unit,
@@ -104,91 +106,85 @@ fun SettingsScreen(
     resurfaceSettings: ResurfaceSettings,
     onResurfaceSettingsChange: (ResurfaceSettings) -> Unit
 ) {
-    var section by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
-    BackHandler(enabled = section != null) { section = null }
-
     Scaffold(
         topBar = {
             AppTopBar(
                 title = { Text(section?.title ?: "Impostazioni") },
                 navigationIcon = {
-                    IconButton(onClick = { if (section != null) section = null else onBackClick() }) {
+                    IconButton(onClick = onBackClick) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Indietro")
                     }
                 }
             )
         }
     ) { innerPadding ->
-        // A new scroll position for every screen, so a sub-screen never opens half scrolled.
-        key(section) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .verticalScroll(rememberScrollState())
-                    .readableWidth()
-                    .padding(16.dp)
-            ) {
-                when (section) {
-                    null -> SettingsHome(onOpen = { section = it }, onOpenP2PSyncClick = onOpenP2PSyncClick)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .readableWidth()
+                .padding(16.dp)
+        ) {
+            when (section) {
+                null -> SettingsHome(onOpen = onOpenSection, onOpenP2PSyncClick = onOpenP2PSyncClick)
 
-                    SettingsSection.APPEARANCE -> AppearanceCard(themeMode, onThemeModeChange, accentColor, onAccentColorChange)
+                SettingsSection.APPEARANCE -> AppearanceCard(themeMode, onThemeModeChange, accentColor, onAccentColorChange)
 
-                    SettingsSection.SECURITY -> SecurityCard(securityManager, securityPreferences)
+                SettingsSection.SECURITY -> SecurityCard(securityManager, securityPreferences)
 
-                    SettingsSection.CONTENT -> {
-                        SettingsLinkCard(
-                            icon = Icons.Default.RssFeed,
-                            title = "Feed RSS",
-                            text = "Segui siti e newsletter: i nuovi articoli arrivano da soli tra i Da leggere.",
-                            onClick = onOpenRssClick
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        ResurfaceSettingsCard(resurfaceSettings, onResurfaceSettingsChange)
-                        Spacer(modifier = Modifier.height(12.dp))
-                        SettingsLinkCard(
-                            icon = Icons.Default.BorderColor,
-                            title = "Evidenziazioni",
-                            text = "Tutti i passaggi evidenziati negli articoli salvati e nei PDF, con le note.",
-                            onClick = onOpenHighlightsClick
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        SettingsLinkCard(
-                            icon = Icons.Outlined.Delete,
-                            title = "Cestino",
-                            text = "Gli elementi eliminati restano qui per ${ArchiveItem.TRASH_DAYS} giorni, poi vengono cancellati per sempre.",
-                            onClick = onOpenTrashClick
-                        )
-                    }
+                SettingsSection.CONTENT -> {
+                    SettingsLinkCard(
+                        icon = Icons.Default.RssFeed,
+                        title = "Feed RSS",
+                        text = "Segui siti e newsletter: i nuovi articoli arrivano da soli tra i Da leggere.",
+                        onClick = onOpenRssClick
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    ResurfaceSettingsCard(resurfaceSettings, onResurfaceSettingsChange)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    SettingsLinkCard(
+                        icon = Icons.Default.BorderColor,
+                        title = "Evidenziazioni",
+                        text = "Tutti i passaggi evidenziati negli articoli salvati e nei PDF, con le note.",
+                        onClick = onOpenHighlightsClick
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    SettingsLinkCard(
+                        icon = Icons.Outlined.Delete,
+                        title = "Cestino",
+                        text = "Gli elementi eliminati restano qui per ${ArchiveItem.TRASH_DAYS} giorni, poi vengono cancellati per sempre.",
+                        onClick = onOpenTrashClick
+                    )
+                }
 
-                    SettingsSection.AUTOMATIONS -> {
-                        AutoSyncCard(onOpenP2PSyncClick = onOpenP2PSyncClick)
-                        Spacer(modifier = Modifier.height(12.dp))
-                        SettingsLinkCard(
-                            icon = Icons.Default.Rule,
-                            title = "Regole automatiche",
-                            text = "Sposta in una cartella o etichetta i nuovi elementi che corrispondono, per esempio i link di un sito.",
-                            onClick = onOpenRulesClick
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        LinkCheckCard()
-                    }
+                SettingsSection.AUTOMATIONS -> {
+                    AutoSyncCard(onOpenP2PSyncClick = onOpenP2PSyncClick)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    SettingsLinkCard(
+                        icon = Icons.Default.Rule,
+                        title = "Regole automatiche",
+                        text = "Sposta in una cartella o etichetta i nuovi elementi che corrispondono, per esempio i link di un sito.",
+                        onClick = onOpenRulesClick
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    LinkCheckCard()
+                }
 
-                    SettingsSection.BACKUP -> {
-                        BackupCard(onExportBackupClick, onImportBackupClick)
-                        Spacer(modifier = Modifier.height(12.dp))
-                        BackupPasswordCard()
-                        Spacer(modifier = Modifier.height(12.dp))
-                        AutoBackupCard()
-                    }
+                SettingsSection.BACKUP -> {
+                    BackupCard(onExportBackupClick, onImportBackupClick)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    BackupPasswordCard()
+                    Spacer(modifier = Modifier.height(12.dp))
+                    AutoBackupCard()
+                }
 
-                    SettingsSection.IMPORT_EXPORT -> {
-                        ImportCard()
-                        Spacer(modifier = Modifier.height(12.dp))
-                        ExportCard()
-                        Spacer(modifier = Modifier.height(12.dp))
-                        ReceivedFilesCard()
-                    }
+                SettingsSection.IMPORT_EXPORT -> {
+                    ImportCard()
+                    Spacer(modifier = Modifier.height(12.dp))
+                    ExportCard()
+                    Spacer(modifier = Modifier.height(12.dp))
+                    ReceivedFilesCard()
                 }
             }
         }

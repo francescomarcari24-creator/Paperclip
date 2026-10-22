@@ -36,6 +36,7 @@ import com.project.paperclip.ui.foldertag.FolderTagManagerScreen
 import com.project.paperclip.ui.lock.LockScreen
 import com.project.paperclip.ui.selection.ItemTypeSelectionScreen
 import com.project.paperclip.ui.settings.SettingsScreen
+import com.project.paperclip.ui.settings.SettingsSection
 import com.project.paperclip.ui.sync.P2PSyncScreen
 import com.project.paperclip.ui.trash.TrashScreen
 import com.project.paperclip.ui.highlights.HighlightsScreen
@@ -59,6 +60,7 @@ object Destinations {
     const val ADD_EDIT = "add_edit?itemId={itemId}&initialType={initialType}&tool={tool}&capture={capture}"
     const val FOLDERS_TAGS = "folders_tags"
     const val SETTINGS = "settings"
+    const val SETTINGS_SECTION = "settings?section={section}"
     const val P2P_SYNC = "p2p_sync"
     const val TRASH = "trash"
     const val HIGHLIGHTS = "highlights"
@@ -68,6 +70,7 @@ object Destinations {
 
     fun detailRoute(itemId: Long) = "detail/$itemId"
     fun shareFolderRoute(folderId: Long) = "share_folder/$folderId"
+    fun settingsRoute(section: SettingsSection) = "settings?section=${section.name}"
     /** [capture]: a new photo or audio item opens straight on the in-app camera or recorder. */
     fun addEditRoute(itemId: Long = 0, initialType: String? = null, tool: Boolean = false, capture: Boolean = false): String {
         val base = if (!initialType.isNullOrEmpty()) "add_edit?itemId=$itemId&initialType=$initialType" else "add_edit?itemId=$itemId"
@@ -349,7 +352,18 @@ fun PaperclipAppNav(
             )
         }
 
-        composable(Destinations.SETTINGS) {
+        composable(
+            route = Destinations.SETTINGS_SECTION,
+            arguments = listOf(
+                navArgument("section") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                }
+            )
+        ) { backStackEntry ->
+            val section = backStackEntry.arguments?.getString("section")
+                ?.let { name -> SettingsSection.entries.firstOrNull { it.name == name } }
             val themeMode by mainViewModel.themeMode.collectAsState()
             val accentColor by mainViewModel.accentColor.collectAsState()
             val resurfaceSettings by mainViewModel.resurfaceSettings.collectAsState()
@@ -360,6 +374,8 @@ fun PaperclipAppNav(
                 onAccentColorChange = mainViewModel::setAccentColor,
                 securityManager = securityManager,
                 securityPreferences = securityPreferences,
+                section = section,
+                onOpenSection = { navController.navigate(Destinations.settingsRoute(it)) },
                 onBackClick = { navController.popBackStack() },
                 onExportBackupClick = onExportBackupClick,
                 onImportBackupClick = onImportBackupClick,
