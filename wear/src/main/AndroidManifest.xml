@@ -45,6 +45,21 @@
                 android:resource="@drawable/tile_preview" />
         </service>
 
+        <!-- Tile: one checklist ticked from here, like the phone's "Elenco" widget -->
+        <service
+            android:name=".ChecklistTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_complication"
+            android:label="Paperclip · Elenco"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter>
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+            </intent-filter>
+            <meta-data
+                android:name="androidx.wear.tiles.PREVIEW"
+                android:resource="@drawable/tile_checklist_preview" />
+        </service>
+
         <!-- Watch face complication: a static icon that opens the app on the feed -->
         <service
             android:name=".PaperclipComplicationService"
@@ -102,7 +117,8 @@
                 android:value="900" />
         </service>
 
-        <!-- "The archive changed" from the phone: refreshes the complications -->
+        <!-- "The archive changed" from the phone: refreshes the complications and the Elenco
+             tile. Also the outcome of a sync with the phone's devices asked from the settings -->
         <service
             android:name=".WearChangeListenerService"
             android:exported="true">
@@ -111,6 +127,10 @@
                 <data
                     android:host="*"
                     android:path="/paperclip/changed"
+                    android:scheme="wear" />
+                <data
+                    android:host="*"
+                    android:path="/paperclip/syncresult"
                     android:scheme="wear" />
             </intent-filter>
         </service>

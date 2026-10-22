@@ -48,12 +48,27 @@ class WearSettings(context: Context) {
     fun setAccent(accent: WearAccent) {
         _accent.value = accent
         prefs.edit().putString(KEY_ACCENT, accent.name).apply()
-        // The tile takes the app color too
+        // The tiles take the app color too
         TileService.getUpdater(appContext).requestUpdate(PaperclipTileService::class.java)
+        TileService.getUpdater(appContext).requestUpdate(ChecklistTileService::class.java)
+    }
+
+    /**
+     * The checklist the "Elenco" tile shows, chosen from its detail screen; null: the one on top
+     * of the phone feed, as the complication.
+     */
+    private val _tileChecklistId = MutableStateFlow(prefs.getLong(KEY_TILE_CHECKLIST, 0L).takeIf { it != 0L })
+    val tileChecklistId: StateFlow<Long?> = _tileChecklistId
+
+    fun setTileChecklist(itemId: Long?) {
+        _tileChecklistId.value = itemId
+        prefs.edit().putLong(KEY_TILE_CHECKLIST, itemId ?: 0L).apply()
+        TileService.getUpdater(appContext).requestUpdate(ChecklistTileService::class.java)
     }
 
     private companion object {
         const val KEY_DARK = "dark_theme"
         const val KEY_ACCENT = "accent"
+        const val KEY_TILE_CHECKLIST = "tile_checklist"
     }
 }

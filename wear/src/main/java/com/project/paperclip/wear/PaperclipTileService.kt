@@ -1,5 +1,6 @@
 package com.project.paperclip.wear
 
+import android.content.Context
 import androidx.compose.ui.graphics.toArgb
 import androidx.concurrent.futures.CallbackToFutureAdapter
 import androidx.wear.protolayout.ActionBuilders
@@ -33,12 +34,13 @@ class PaperclipTileService : TileService() {
 
     override fun onTileRequest(requestParams: RequestBuilders.TileRequest): ListenableFuture<TileBuilders.Tile> =
         CallbackToFutureAdapter.getFuture { completer ->
+            val colors = tileColorScheme(this)
             val layout = materialScope(
                 context = this,
                 deviceConfiguration = requestParams.deviceConfiguration,
                 // "Automatico" follows the watch's system colors, as in the app
-                allowDynamicTheme = colorScheme() == null,
-                defaultColorScheme = colorScheme() ?: ColorScheme()
+                allowDynamicTheme = colors == null,
+                defaultColorScheme = colors ?: ColorScheme()
             ) { tileLayout() }
             completer.set(
                 TileBuilders.Tile.Builder()
@@ -65,45 +67,6 @@ class PaperclipTileService : TileService() {
         }
         completer.set(resources.build())
         "PaperclipTileResources"
-    }
-
-    /** The app color chosen on the watch, or null for the system colors. Tiles are always dark. */
-    private fun colorScheme(): ColorScheme? {
-        val accent = WearSettings(this).accent.value
-        if (accent == WearAccent.SYSTEM) return null
-        val scheme = buildColorScheme(this, dark = true, accent = accent)
-        fun c(color: androidx.compose.ui.graphics.Color) = LayoutColor(color.toArgb())
-        return ColorScheme(
-            primary = c(scheme.primary),
-            primaryDim = c(scheme.primaryDim),
-            primaryContainer = c(scheme.primaryContainer),
-            onPrimary = c(scheme.onPrimary),
-            onPrimaryContainer = c(scheme.onPrimaryContainer),
-            secondary = c(scheme.secondary),
-            secondaryDim = c(scheme.secondaryDim),
-            secondaryContainer = c(scheme.secondaryContainer),
-            onSecondary = c(scheme.onSecondary),
-            onSecondaryContainer = c(scheme.onSecondaryContainer),
-            tertiary = c(scheme.tertiary),
-            tertiaryDim = c(scheme.tertiaryDim),
-            tertiaryContainer = c(scheme.tertiaryContainer),
-            onTertiary = c(scheme.onTertiary),
-            onTertiaryContainer = c(scheme.onTertiaryContainer),
-            surfaceContainerLow = c(scheme.surfaceContainerLow),
-            surfaceContainer = c(scheme.surfaceContainer),
-            surfaceContainerHigh = c(scheme.surfaceContainerHigh),
-            onSurface = c(scheme.onSurface),
-            onSurfaceVariant = c(scheme.onSurfaceVariant),
-            outline = c(scheme.outline),
-            outlineVariant = c(scheme.outlineVariant),
-            background = c(scheme.background),
-            onBackground = c(scheme.onBackground),
-            error = c(scheme.error),
-            errorDim = c(scheme.errorDim),
-            errorContainer = c(scheme.errorContainer),
-            onError = c(scheme.onError),
-            onErrorContainer = c(scheme.onErrorContainer)
-        )
     }
 
     private fun MaterialScope.tileLayout(): LayoutElementBuilders.LayoutElement = primaryLayout(
@@ -174,4 +137,43 @@ class PaperclipTileService : TileService() {
             AddButton("AUDIO", R.drawable.ic_tile_mic)
         )
     }
+}
+
+/** The app color chosen on the watch, or null for the system colors. Tiles are always dark. */
+internal fun tileColorScheme(context: Context): ColorScheme? {
+    val accent = WearSettings(context).accent.value
+    if (accent == WearAccent.SYSTEM) return null
+    val scheme = buildColorScheme(context, dark = true, accent = accent)
+    fun c(color: androidx.compose.ui.graphics.Color) = LayoutColor(color.toArgb())
+    return ColorScheme(
+        primary = c(scheme.primary),
+        primaryDim = c(scheme.primaryDim),
+        primaryContainer = c(scheme.primaryContainer),
+        onPrimary = c(scheme.onPrimary),
+        onPrimaryContainer = c(scheme.onPrimaryContainer),
+        secondary = c(scheme.secondary),
+        secondaryDim = c(scheme.secondaryDim),
+        secondaryContainer = c(scheme.secondaryContainer),
+        onSecondary = c(scheme.onSecondary),
+        onSecondaryContainer = c(scheme.onSecondaryContainer),
+        tertiary = c(scheme.tertiary),
+        tertiaryDim = c(scheme.tertiaryDim),
+        tertiaryContainer = c(scheme.tertiaryContainer),
+        onTertiary = c(scheme.onTertiary),
+        onTertiaryContainer = c(scheme.onTertiaryContainer),
+        surfaceContainerLow = c(scheme.surfaceContainerLow),
+        surfaceContainer = c(scheme.surfaceContainer),
+        surfaceContainerHigh = c(scheme.surfaceContainerHigh),
+        onSurface = c(scheme.onSurface),
+        onSurfaceVariant = c(scheme.onSurfaceVariant),
+        outline = c(scheme.outline),
+        outlineVariant = c(scheme.outlineVariant),
+        background = c(scheme.background),
+        onBackground = c(scheme.onBackground),
+        error = c(scheme.error),
+        errorDim = c(scheme.errorDim),
+        errorContainer = c(scheme.errorContainer),
+        onError = c(scheme.onError),
+        onErrorContainer = c(scheme.onErrorContainer)
+    )
 }

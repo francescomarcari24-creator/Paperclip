@@ -12,10 +12,12 @@ import com.google.android.gms.wearable.Node
 import com.google.android.gms.wearable.Wearable
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import java.io.File
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -26,8 +28,26 @@ data class WearItem(
     val title: String,
     val type: String,
     val snippet: String?,
-    val pinned: Boolean
+    val pinned: Boolean,
+    /** A link not opened yet: "Da leggere". */
+    val unread: Boolean = false
 )
+
+/** A phone folder for the feed filter, [depth] 0 at the top level. */
+data class WearFolder(val id: Long, val name: String, val depth: Int)
+
+data class WearTag(val id: Long, val name: String)
+
+/** What the feed shows: everything, or one of the phone feed's filters. */
+sealed interface FeedFilter {
+    val label: String
+    data object All : FeedFilter { override val label = "Tutti" }
+    data object Pinned : FeedFilter { override val label = "Fissati" }
+    data object Unread : FeedFilter { override val label = "Da leggere" }
+    /** Its subfolders included, as on the phone. */
+    data class InFolder(val id: Long, override val label: String) : FeedFilter
+    data class WithTag(val id: Long, override val label: String) : FeedFilter
+}
 
 data class WearCheck(val id: String, val text: String, val checked: Boolean)
 
@@ -44,7 +64,15 @@ data class WearItemDetail(
     val reminderMinutes: Int?,
     val reminderDays: Int,
     /** Length of an audio item, when known. */
-    val audioDurationMs: Long?
+    val audioDurationMs: Long?,
+    /** A link's site ("example.com"). */
+    val site: String? = null,
+    /** A link not opened yet. */
+    val unread: Boolean = false,
+    /** A link whose article the phone keeps offline, and can read aloud. */
+    val hasArticle: Boolean = false,
+    /** An audio item's transcription, made on the phone. */
+    val transcript: String? = null
 )
 
 /** What the watch face complications show; see `WearSyncService.glance` on the phone. */
@@ -61,8 +89,26 @@ data class GlanceChecklist(val id: Long, val title: String, val done: Int, val t
 /** The next reminder to fire, [at] in epoch milliseconds. */
 data class GlanceReminder(val id: Long, val title: String, val at: Long)
 
+/** The phone syncing with its paired devices, asked from the watch's settings. */
+sealed interface DeviceSync {
+    /** Running on the phone: its message comes as a `/paperclip/syncresult` message (WearChangeListenerService). */
+    data object Started : DeviceSync
+    data class Done(val message: String) : DeviceSync
+
+    companion object {
+        /** Outcomes of started syncs, as the phone reports them. */
+        val results = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    }
+}
+
 sealed interface FeedResult {
-    data class Items(val items: List<WearItem>, val phoneName: String) : FeedResult
+    /** [folders] and [tags]: what the feed can be filtered by; empty for search results. */
+    data class Items(
+        val items: List<WearItem>,
+        val phoneName: String,
+        val folders: List<WearFolder> = emptyList(),
+        val tags: List<WearTag> = emptyList()
+    ) : FeedResult
     /** The archive is behind the app's PIN: the watch shows nothing of it. */
     data object Locked : FeedResult
     data object NoPhone : FeedResult
@@ -94,7 +140,18 @@ class PhoneClient(context: Context) {
             .also { cachedPhone = it }
     }
 
-    suspend fun loadFeed(): FeedResult = loadItems(PATH_FEED, JSONObject())
+    suspend fun loadFeed(filter: FeedFilter = FeedFilter.All): FeedResult = loadItems(
+        PATH_FEED,
+        JSONObject().apply {
+            when (filter) {
+                FeedFilter.All -> {}
+                FeedFilter.Pinned -> put("pinned", true)
+                FeedFilter.Unread -> put("unread", true)
+                is FeedFilter.InFolder -> put("folderId", filter.id)
+                is FeedFilter.WithTag -> put("tagId", filter.id)
+            }
+        }
+    )
 
     /** The items the phone's own search finds for [query]: title, text, links and extracted text. */
     suspend fun search(query: String): FeedResult = loadItems(PATH_SEARCH, JSONObject().put("query", query))
@@ -105,22 +162,44 @@ class PhoneClient(context: Context) {
         if (json.optBoolean("locked")) {
             FeedResult.Locked
         } else {
-            val array = json.getJSONArray("items")
-            val items = (0 until array.length()).map { i ->
-                val item = array.getJSONObject(i)
-                WearItem(
-                    id = item.getLong("id"),
-                    title = item.getString("title"),
-                    type = item.getString("type"),
-                    snippet = item.optStringOrNull("snippet"),
-                    pinned = item.optBoolean("pinned")
-                )
-            }
-            FeedResult.Items(items, phone.displayName)
+            FeedResult.Items(
+                items = json.getJSONArray("items").items(),
+                phoneName = phone.displayName,
+                folders = json.optJSONArray("folders").objects().map {
+                    WearFolder(it.getLong("id"), it.getString("name"), it.optInt("depth"))
+                },
+                tags = json.optJSONArray("tags").objects().map { WearTag(it.getLong("id"), it.getString("name")) }
+            )
         }
     } catch (e: Exception) {
         Log.w(TAG, "Feed request failed", e)
         FeedResult.Error(e.localizedMessage ?: "Errore di comunicazione con il telefono")
+    }
+
+    /**
+     * Today's "Riscopri" picks on the phone. Empty when it's off there or nothing is left for
+     * today; null if the phone is unreachable or locked.
+     */
+    suspend fun loadResurfaced(): List<WearItem>? = try {
+        request(PATH_RESURFACE, JSONObject())
+            ?.takeIf { !it.optBoolean("locked") }
+            ?.let { json -> if (json.optBoolean("enabled")) json.getJSONArray("items").items() else emptyList() }
+    } catch (e: Exception) {
+        Log.w(TAG, "Resurface request failed", e)
+        null
+    }
+
+    /**
+     * Has the phone sync now with its paired devices (as its feed's sync button). On
+     * [DeviceSync.Started] the outcome arrives later, through [DeviceSync.results].
+     */
+    suspend fun syncDevices(): DeviceSync {
+        val json = request(PATH_SYNC_DEVICES, JSONObject()) ?: return DeviceSync.Done("Telefono non raggiungibile")
+        return when {
+            json.optBoolean("locked") -> DeviceSync.Done("Archivio protetto da PIN")
+            json.optBoolean("started") -> DeviceSync.Started
+            else -> DeviceSync.Done(json.optStringOrNull("message") ?: "Sincronizzazione non riuscita")
+        }
     }
 
     /** The item for the detail screen, or null if it's gone, locked or the phone is unreachable. */
@@ -143,7 +222,11 @@ class PhoneClient(context: Context) {
                 createdAt = json.optLong("createdAt"),
                 reminderMinutes = if (json.isNull("reminderMinutes")) null else json.getInt("reminderMinutes"),
                 reminderDays = json.optInt("reminderDays"),
-                audioDurationMs = if (json.isNull("audioDurationMs")) null else json.optLong("audioDurationMs")
+                audioDurationMs = if (json.isNull("audioDurationMs")) null else json.optLong("audioDurationMs"),
+                site = json.optStringOrNull("site"),
+                unread = json.optBoolean("unread"),
+                hasArticle = json.optBoolean("hasArticle"),
+                transcript = json.optStringOrNull("transcript")
             )
         }
     } catch (e: Exception) {
@@ -311,6 +394,8 @@ class PhoneClient(context: Context) {
         const val PATH_UPDATE = "/paperclip/update"
         const val PATH_GLANCE = "/paperclip/glance"
         const val PATH_SEARCH = "/paperclip/search"
+        const val PATH_RESURFACE = "/paperclip/resurface"
+        const val PATH_SYNC_DEVICES = "/paperclip/syncdevices"
         /** Channel path to play an audio item: the prefix, the trusted segment if any, its id. */
         const val PATH_PLAY_PREFIX = "/paperclip/play/"
         private const val PLAYBACK_PREFIX = "playback_"
@@ -329,6 +414,21 @@ class PhoneClient(context: Context) {
 
 private fun JSONObject.optStringOrNull(name: String): String? =
     if (isNull(name)) null else optString(name).takeIf { it.isNotBlank() }
+
+private fun JSONArray?.objects(): List<JSONObject> =
+    if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }
+
+/** Feed entries as the phone sends them (`WearSyncService.feedEntry`). */
+private fun JSONArray.items(): List<WearItem> = objects().map { item ->
+    WearItem(
+        id = item.getLong("id"),
+        title = item.getString("title"),
+        type = item.getString("type"),
+        snippet = item.optStringOrNull("snippet"),
+        pinned = item.optBoolean("pinned"),
+        unread = item.optBoolean("unread")
+    )
+}
 
 private suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { cont ->
     addOnSuccessListener { cont.resume(it) }

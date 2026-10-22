@@ -15,15 +15,21 @@ import com.project.paperclip.data.local.Converters
 import com.project.paperclip.data.local.PaperclipDatabase
 import com.project.paperclip.data.model.ArchiveItem
 import com.project.paperclip.data.model.ChecklistItem
+import com.project.paperclip.data.model.FolderTree
 import com.project.paperclip.data.model.ItemType
 import com.project.paperclip.data.repository.ArchiveRepository
 import com.project.paperclip.readaloud.ReadAloud
 import com.project.paperclip.readaloud.ReadAloudText
 import com.project.paperclip.reminder.ReminderScheduler
+import com.project.paperclip.resurface.ResurfacePreferences
 import com.project.paperclip.security.SecurityPreferences
+import com.project.paperclip.sharing.TrustedDevices
+import com.project.paperclip.sync.AutoSync
 import com.project.paperclip.util.FileStorageManager
+import com.project.paperclip.util.ReaderMode
 import com.project.paperclip.util.RichText
 import com.project.paperclip.util.TextScanner
+import androidx.core.net.toUri
 import android.graphics.Bitmap
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
@@ -57,7 +63,7 @@ class WearSyncService : WearableListenerService() {
                     JSONObject().put("locked", true).put("ok", false)
                 } else {
                     when (path) {
-                        PATH_FEED -> feed()
+                        PATH_FEED -> feed(filter = body)
                         PATH_SEARCH -> body.optString("query").trim().let { query ->
                             if (query.isEmpty()) JSONObject().put("locked", false).put("items", JSONArray()) else feed(query)
                         }
@@ -65,6 +71,8 @@ class WearSyncService : WearableListenerService() {
                         PATH_ADD -> add(body)
                         PATH_UPDATE -> update(body)
                         PATH_GLANCE -> glance()
+                        PATH_RESURFACE -> resurfaced()
+                        PATH_SYNC_DEVICES -> syncDevices(nodeId)
                         else -> JSONObject().put("error", "unknown path")
                     }
                 }
@@ -225,25 +233,92 @@ class WearSyncService : WearableListenerService() {
         }
     }
 
-    /** The feed, or with [query] the items the phone's own search finds (title, text, links, extracted text). */
-    private suspend fun feed(query: String? = null): JSONObject {
+    /**
+     * The feed, or with [query] the items the phone's own search finds (title, text, links,
+     * extracted text). [filter], from the watch's filter screen: "pinned", "unread", "folderId"
+     * (subfolders included, as on the phone) or "tagId". The feed also lists the folders and tags
+     * to filter by.
+     */
+    private suspend fun feed(query: String? = null, filter: JSONObject? = null): JSONObject {
+        val folders = repository.getAllFoldersFlow().first()
+        val tree = FolderTree(folders)
+        val folderIds = filter?.optLong("folderId", 0L)?.takeIf { id -> id != 0L && folders.any { it.id == id } }
+            ?.let { tree.withDescendants(it) }
+            .orEmpty()
+        val tagIds = filter?.optLong("tagId", 0L)?.takeIf { it != 0L }?.let { setOf(it) }.orEmpty()
+        val pinnedOnly = filter?.optBoolean("pinned") == true
+        val unreadOnly = filter?.optBoolean("unread") == true
         val items = JSONArray()
         // Same order as the phone feed: pinned first, newest first; archived items excluded
-        repository.getFilteredItemsFlow(query = query).first()
-            .filter { it.item.itemType !in PHONE_ONLY_TYPES && !it.item.isPrivate }
+        repository.getFilteredItemsFlow(folderIds = folderIds, query = query, tagIds = tagIds).first()
+            .map { it.item }
+            .filter { it.itemType !in PHONE_ONLY_TYPES && !it.isPrivate }
+            .filter { (!pinnedOnly || it.isPinned) && (!unreadOnly || it.isUnread) }
+            .sortedByDescending { it.isPinned }
             .take(MAX_FEED_ITEMS)
-            .forEach { details ->
-                val item = details.item
-                items.put(
-                    JSONObject()
-                        .put("id", item.id)
-                        .put("title", item.title)
-                        .put("type", item.itemType.name)
-                        .put("snippet", snippet(item))
-                        .put("pinned", item.isPinned)
-                )
+            .forEach { items.put(feedEntry(it)) }
+        val result = JSONObject().put("locked", false).put("items", items)
+        if (query == null) {
+            result.put("folders", JSONArray().apply {
+                tree.entries.forEach { (folder, depth) -> put(JSONObject().put("id", folder.id).put("name", folder.name).put("depth", depth)) }
+            })
+            result.put("tags", JSONArray().apply {
+                repository.getAllTagsFlow().first().sortedBy { it.name.lowercase() }
+                    .forEach { put(JSONObject().put("id", it.id).put("name", it.name)) }
+            })
+        }
+        return result
+    }
+
+    private fun feedEntry(item: ArchiveItem): JSONObject = JSONObject()
+        .put("id", item.id)
+        .put("title", item.title)
+        .put("type", item.itemType.name)
+        .put("snippet", snippet(item))
+        .put("pinned", item.isPinned)
+        .put("unread", item.isUnread)
+
+    /**
+     * Today's "Riscopri" picks still to look at, as the phone feed shows them; only those the
+     * watch can open. Makes today's picks first if the phone hasn't yet.
+     */
+    private suspend fun resurfaced(): JSONObject {
+        val preferences = ResurfacePreferences(applicationContext)
+        val settings = preferences.settingsFlow.first()
+        val result = JSONObject().put("locked", false).put("enabled", settings.enabled)
+        if (!settings.enabled) return result.put("items", JSONArray())
+        val items = repository.getActiveItemsFlow().first()
+        preferences.ensureToday(settings, items)
+        val byId = items.associateBy { it.id }
+        val picks = preferences.dayFlow.first().visibleIds
+            .mapNotNull { byId[it] }
+            .filter { !it.isPrivate && it.itemType !in PHONE_ONLY_TYPES }
+        return result.put("items", JSONArray().apply { picks.forEach { put(feedEntry(it)) } })
+    }
+
+    /**
+     * Syncs now with the phone's paired devices in reach, as the feed's sync button does
+     * (AutoSync.syncNow). It takes longer than the system keeps this service bound for a
+     * request, so the answer only says it started; the message the phone would show goes to the
+     * watch [nodeId] afterwards ([PATH_SYNC_RESULT]).
+     */
+    private fun syncDevices(nodeId: String): JSONObject {
+        if (TrustedDevices.get(applicationContext).devices.value.isEmpty()) {
+            return JSONObject().put("ok", false).put("message", "Nessun dispositivo associato: associalo dall'app del telefono")
+        }
+        val context = applicationContext
+        processScope.launch {
+            val message = try {
+                AutoSync.syncNow(context)
+            } catch (e: Exception) {
+                Log.w(TAG, "Device sync for the watch failed", e)
+                "Sincronizzazione non riuscita"
             }
-        return JSONObject().put("locked", false).put("items", items)
+            runCatching {
+                Tasks.await(Wearable.getMessageClient(context).sendMessage(nodeId, PATH_SYNC_RESULT, message.toByteArray()))
+            }.onFailure { Log.w(TAG, "Sync result not delivered to the watch", it) }
+        }
+        return JSONObject().put("ok", true).put("started", true)
     }
 
     /** Everything the watch's detail screen shows. */
@@ -253,7 +328,15 @@ class WearSyncService : WearableListenerService() {
         converters.toChecklistItems(item.checklistJson).forEach {
             checklist.put(JSONObject().put("id", it.id).put("text", it.text).put("checked", it.isChecked))
         }
+        // The offline copy of a link, the transcription of an audio item
+        val content = if (item.itemType == ItemType.LINK || item.itemType == ItemType.AUDIO) {
+            repository.getItemContentFlow(item.id).first()
+        } else null
         return JSONObject()
+            .put("site", if (item.itemType == ItemType.LINK) item.contentUrl?.let { url -> runCatching { url.toUri().host?.removePrefix("www.") }.getOrNull() } else null)
+            .put("unread", item.isUnread)
+            .put("hasArticle", item.itemType == ItemType.LINK && content?.articleJson != null)
+            .put("transcript", if (item.itemType == ItemType.AUDIO) content?.text?.takeIf { it.isNotBlank() } else null)
             .put("ok", true)
             .put("id", item.id)
             .put("title", item.title)
@@ -314,15 +397,26 @@ class WearSyncService : WearableListenerService() {
                 repository.updateItem(updated)
                 ReminderScheduler(applicationContext).schedule(updated)
             }
-            // The phone speaks it, as from its own detail screen
+            // The phone speaks it, as from its own detail screen: a link's offline copy, a note's text
             "readAloud" -> {
-                val text = if (item.itemType == ItemType.CHECKLIST) {
-                    converters.toChecklistItems(item.checklistJson).joinToString("\n") { it.text }
-                } else item.description?.let(RichText::strip)
-                val segments = ReadAloudText.fromNote(item.title, text)
+                val segments = if (item.itemType == ItemType.LINK) {
+                    val article = ReaderMode.fromJson(repository.getItemContentFlow(item.id).first()?.articleJson)
+                        ?: return JSONObject().put("ok", false).put("error", "empty")
+                    // As the reader shows it, so the reader marks the block being read if opened
+                    ReadAloudText.fromArticle(ReaderMode.scriptFree(article, item.contentUrl ?: "about:blank"))
+                } else {
+                    val text = if (item.itemType == ItemType.CHECKLIST) {
+                        converters.toChecklistItems(item.checklistJson).joinToString("\n") { it.text }
+                    } else item.description?.let(RichText::strip)
+                    ReadAloudText.fromNote(item.title, text)
+                }
                 if (segments.isEmpty()) return JSONObject().put("ok", false).put("error", "empty")
                 withContext(Dispatchers.Main) { ReadAloud.start(applicationContext, item.id, item.title, segments) }
             }
+            // "Da leggere" or not, as the phone's "Segna come letto"
+            "read" -> repository.updateItem(item.copy(readAt = if (body.getBoolean("read")) System.currentTimeMillis() else null))
+            // Put away from today's "Riscopri", as from the phone feed
+            "resurfaceDismiss" -> ResurfacePreferences(applicationContext).dismiss(item.id)
             "readAloudStop" -> withContext(Dispatchers.Main) { ReadAloud.stop() }
             // To the trash, as on the phone: its files stay until it is deleted for good
             "delete" -> {
@@ -343,6 +437,9 @@ class WearSyncService : WearableListenerService() {
         ItemType.CHECKLIST -> converters.toChecklistItems(item.checklistJson).let { list ->
             if (list.isEmpty()) null else "${list.count { it.isChecked }} di ${list.size} completati"
         }
+        // A link without a description: at least its site
+        ItemType.LINK -> item.description?.let(RichText::strip)?.takeIf { it.isNotBlank() }
+            ?: item.contentUrl?.let { url -> runCatching { url.toUri().host?.removePrefix("www.") }.getOrNull() }
         else -> item.description?.let(RichText::strip)
     }?.take(MAX_SNIPPET_LENGTH)
 
@@ -360,6 +457,14 @@ class WearSyncService : WearableListenerService() {
         const val PATH_SEARCH = "/paperclip/search"
         /** Summary for the watch face complications. */
         const val PATH_GLANCE = "/paperclip/glance"
+        /** Today's "Riscopri" picks. */
+        const val PATH_RESURFACE = "/paperclip/resurface"
+        /** Sync with the phone's paired devices, as its feed's sync button. */
+        const val PATH_SYNC_DEVICES = "/paperclip/syncdevices"
+        /** Message to the watch once that sync is over: the text to show. */
+        const val PATH_SYNC_RESULT = "/paperclip/syncresult"
+        /** For work that outlives the service, destroyed soon after a request is answered. */
+        val processScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         /** Channel opened by the watch to play an audio item: the prefix plus [trusted/]<id>. */
         const val PATH_PLAY_PREFIX = "/paperclip/play/"
         /** Channel opened by the watch to show a photo: the prefix plus [trusted/]<id>. */
@@ -379,7 +484,10 @@ class WearSyncService : WearableListenerService() {
         val pendingAudio = java.util.concurrent.ConcurrentHashMap<String, java.io.File>()
         const val MAX_FEED_ITEMS = 30
         const val MAX_SNIPPET_LENGTH = 140
-        /** Never sent to the watch: they need the phone's screen and apps to be used. */
-        val PHONE_ONLY_TYPES = setOf(ItemType.VIDEO, ItemType.PDF, ItemType.LINK, ItemType.DRAWING)
+        /**
+         * Never sent to the watch: they need the phone's screen and apps to be used. Links do go,
+         * for "Da leggere": the watch shows their site and reads their offline copy on the phone.
+         */
+        val PHONE_ONLY_TYPES = setOf(ItemType.VIDEO, ItemType.PDF, ItemType.DRAWING)
     }
 }

@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Delete
@@ -59,7 +61,10 @@ fun ItemDetailScreen(
     phoneClient: PhoneClient,
     onOpenReminder: () -> Unit,
     onChanged: () -> Unit,
-    onClosed: () -> Unit
+    onClosed: () -> Unit,
+    /** This checklist is the one the "Elenco" tile shows. */
+    inTile: Boolean = false,
+    onSetInTile: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -108,8 +113,30 @@ fun ItemDetailScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
+                current.site?.let { site ->
+                    item {
+                        Text(
+                            site,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
                 if (current.type == "AUDIO") {
                     item { AudioPlayButton(current.id, current.audioDurationMs, phoneClient) }
+                    // Made on the phone (its audio detail): read here instead of listening
+                    current.transcript?.let { transcript ->
+                        item { ListHeader { Text("Trascrizione") } }
+                        item {
+                            Text(
+                                transcript,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                 }
                 if (current.type == "PHOTO") {
                     item { PhotoView(current.id, phoneClient) }
@@ -146,6 +173,23 @@ fun ItemDetailScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
+                    item {
+                        // The "Elenco" tile: entries ticked from the tiles, without opening the app
+                        FilledTonalButton(
+                            onClick = {
+                                onSetInTile(!inTile)
+                                Toast.makeText(
+                                    context,
+                                    if (inTile) "Il riquadro mostrerà la prima checklist del feed" else "Mostrata nel riquadro Elenco",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            icon = { Icon(if (inTile) Icons.Default.Close else Icons.AutoMirrored.Filled.List, contentDescription = null) },
+                            label = { Text(if (inTile) "Togli dal riquadro" else "Mostra nel riquadro") },
+                            secondaryLabel = { Text("Riquadro Elenco") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
                 item { ListHeader { Text("Azioni") } }
                 if (current.type == "NOTE") {
@@ -158,7 +202,18 @@ fun ItemDetailScreen(
                         )
                     }
                 }
-                if (current.type == "NOTE" || current.type == "CHECKLIST") {
+                if (current.unread || current.type == "LINK") {
+                    item {
+                        FilledTonalButton(
+                            onClick = { change("read") { put("read", current.unread) } },
+                            icon = { Icon(Icons.Default.Check, contentDescription = null) },
+                            label = { Text(if (current.unread) "Segna come letto" else "Segna da leggere") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                // A link: its offline copy, read by the phone
+                if (current.type == "NOTE" || current.type == "CHECKLIST" || current.hasArticle) {
                     item {
                         FilledTonalButton(
                             onClick = {
