@@ -22,6 +22,7 @@ import java.io.File
 import com.project.paperclip.data.local.UiPreferences
 import com.project.paperclip.data.repository.ArchiveRepository
 import com.project.paperclip.reminder.ReminderScheduler
+import com.project.paperclip.sharing.DeletedItems
 import com.project.paperclip.security.SecurityManager
 import com.project.paperclip.security.SecurityPreferences
 import com.project.paperclip.security.WidgetUnlock
@@ -69,7 +70,7 @@ class MainActivity : FragmentActivity() {
     private val pendingShareImport = MutableStateFlow<Uri?>(null)
 
     private val mainViewModel: MainViewModel by viewModels {
-        MainViewModel.Factory(repository, fileStorageManager, uiPreferences, resurfacePreferences, reminderScheduler)
+        MainViewModel.Factory(repository, fileStorageManager, uiPreferences, resurfacePreferences, reminderScheduler, DeletedItems.get(applicationContext))
     }
 
     private val addEditViewModel: AddEditViewModel by viewModels {

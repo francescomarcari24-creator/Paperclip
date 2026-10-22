@@ -7,6 +7,7 @@ import com.project.paperclip.data.model.Folder
 import com.project.paperclip.data.model.FolderTree
 import com.project.paperclip.data.model.ItemContent
 import com.project.paperclip.data.model.ItemTagCrossRef
+import com.project.paperclip.data.model.ItemType
 import com.project.paperclip.data.model.Tag
 
 /** Rows from another archive (a peer, a shared file, a shared folder), with that archive's ids. */
@@ -19,9 +20,40 @@ data class ArchiveRows(
     val contents: List<ItemContent>? = null
 )
 
+/** What identifies an item across archives, where ids are local. */
+data class ItemIdentity(val title: String, val createdAt: Long, val itemType: ItemType) {
+    val key: String get() = "$title|$createdAt"
+    val instant: String get() = "$createdAt|${itemType.name}"
+}
+
+val ArchiveItem.identity: ItemIdentity get() = ItemIdentity(title, createdAt, itemType)
+
 /**
- * Merges rows from another archive into this one. Ids are local to each archive: items match by
- * (title, createdAt) and the most recently updated version wins; tags match by name; folders
+ * Finds among [local] the same item as one of [remote]: by title and creation time or, when the
+ * title was changed, by creation time and type, as long as they point to a single item on both
+ * sides (an import may give several items the same instant: then no match, a duplicate being
+ * better than merging different items).
+ */
+class ItemMatcher<T>(local: List<T>, remote: List<ItemIdentity>, identityOf: (T) -> ItemIdentity) {
+    private val byKey = local.associateBy { identityOf(it).key }
+    private val unclaimedByInstant: Map<String, List<T>>
+    private val remoteCountByInstant = remote.groupingBy { it.instant }.eachCount()
+
+    init {
+        val remoteKeys = remote.map { it.key }.toSet()
+        unclaimedByInstant = local.filter { identityOf(it).key !in remoteKeys }.groupBy { identityOf(it).instant }
+    }
+
+    fun match(remote: ItemIdentity): T? {
+        byKey[remote.key]?.let { return it }
+        if (remoteCountByInstant[remote.instant] != 1) return null
+        return unclaimedByInstant[remote.instant]?.singleOrNull()
+    }
+}
+
+/**
+ * Merges rows from another archive into this one. Ids are local to each archive: items match as
+ * [ItemMatcher] says and the most recently updated version wins; tags match by name; folders
  * as [FolderPlacement] says.
  */
 class ArchiveMerger(private val database: PaperclipDatabase) {
@@ -50,10 +82,10 @@ class ArchiveMerger(private val database: PaperclipDatabase) {
         val tagDao = database.tagDao()
         val contentDao = database.itemContentDao()
 
-        val localItems = archiveDao.getAllItems().associateBy { it.title to it.createdAt }
+        val matcher = ItemMatcher(archiveDao.getAllItems(), rows.items.map { it.identity }) { it.identity }
         val itemsToApply = rows.items
             .filter { remote ->
-                val local = localItems[remote.title to remote.createdAt]
+                val local = matcher.match(remote.identity)
                 local == null || remote.updatedAt > local.updatedAt
             }
             .map { remote ->
@@ -79,7 +111,7 @@ class ArchiveMerger(private val database: PaperclipDatabase) {
             }
 
             itemsToApply.forEach { remote ->
-                val local = localItems[remote.title to remote.createdAt]
+                val local = matcher.match(remote.identity)
                 val merged = remote.copy(id = local?.id ?: 0, folderId = remote.folderId?.let { folderIdMap[it] })
                 val itemId = if (local != null) {
                     archiveDao.updateItem(merged)

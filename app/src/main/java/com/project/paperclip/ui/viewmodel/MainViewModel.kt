@@ -23,6 +23,8 @@ import com.project.paperclip.data.model.ItemType
 import com.project.paperclip.data.model.Tag
 import com.project.paperclip.data.repository.ArchiveRepository
 import com.project.paperclip.reminder.ReminderScheduler
+import com.project.paperclip.sharing.DeletedItem
+import com.project.paperclip.sharing.DeletedItems
 import com.project.paperclip.util.FileStorageManager
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,7 +46,8 @@ class MainViewModel(
     private val fileStorageManager: FileStorageManager,
     private val uiPreferences: UiPreferences,
     private val resurfacePreferences: ResurfacePreferences,
-    private val reminderScheduler: ReminderScheduler
+    private val reminderScheduler: ReminderScheduler,
+    private val deletedItems: DeletedItems
 ) : ViewModel() {
 
     val selectedType = MutableStateFlow<ItemType?>(null)
@@ -224,8 +227,11 @@ class MainViewModel(
         }
     }
 
+    // Remembered so the sync deletes them on the other devices too
     private suspend fun deleteWithFiles(items: List<ArchiveItem>) {
         repository.deleteItems(items)
+        val now = System.currentTimeMillis()
+        deletedItems.record(items.map { DeletedItem.of(it, now) })
         items.forEach { reminderScheduler.cancel(it.id) }
         items.filter { it.itemType in MEDIA_TYPES }.forEach { fileStorageManager.deleteFile(it.contentUrl) }
     }
@@ -345,11 +351,12 @@ class MainViewModel(
         private val fileStorageManager: FileStorageManager,
         private val uiPreferences: UiPreferences,
         private val resurfacePreferences: ResurfacePreferences,
-        private val reminderScheduler: ReminderScheduler
+        private val reminderScheduler: ReminderScheduler,
+        private val deletedItems: DeletedItems
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return MainViewModel(repository, fileStorageManager, uiPreferences, resurfacePreferences, reminderScheduler) as T
+            return MainViewModel(repository, fileStorageManager, uiPreferences, resurfacePreferences, reminderScheduler, deletedItems) as T
         }
     }
 

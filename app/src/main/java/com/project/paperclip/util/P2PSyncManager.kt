@@ -12,9 +12,15 @@ import com.project.paperclip.data.model.ArchiveItem
 import com.project.paperclip.data.model.Folder
 import com.project.paperclip.data.model.ItemContent
 import com.project.paperclip.data.model.ItemTagCrossRef
+import com.project.paperclip.data.model.ItemType
 import com.project.paperclip.data.model.Tag
+import com.project.paperclip.reminder.ReminderScheduler
 import com.project.paperclip.sharing.ArchiveMerger
 import com.project.paperclip.sharing.ArchiveRows
+import com.project.paperclip.sharing.DeletedItem
+import com.project.paperclip.sharing.DeletedItems
+import com.project.paperclip.sharing.ItemMatcher
+import com.project.paperclip.sharing.identity
 import com.project.paperclip.sharing.ShareSelection
 import com.project.paperclip.sharing.SharedFolders
 import com.project.paperclip.sharing.TrustedDevices
@@ -98,7 +104,9 @@ data class SharedFolderPayload(
     val tags: List<Tag>,
     val items: List<ArchiveItem>,
     val crossRefs: List<ItemTagCrossRef>,
-    val contents: List<ItemContent>?
+    val contents: List<ItemContent>?,
+    /** Items deleted for good that were in the folder; null from a peer with an older version. */
+    val deletedItems: List<DeletedItem>? = null
 )
 
 /** Database snapshot exchanged by peers. Media files are fetched separately via GET /media/<name>. */
@@ -110,7 +118,9 @@ data class SyncPayload(
     val items: List<ArchiveItem>,
     val crossRefs: List<ItemTagCrossRef>,
     /** Offline copies and extracted text; null from a peer with an older version of the app. */
-    val contents: List<ItemContent>? = null
+    val contents: List<ItemContent>? = null,
+    /** Items deleted for good (DeletedItems); null from a peer with an older version of the app. */
+    val deletedItems: List<DeletedItem>? = null
 )
 
 /**
@@ -199,6 +209,7 @@ class P2PSyncManager private constructor(
     private val sharedFolders = SharedFolders.get(context)
     private val trustedDevices = TrustedDevices.get(context)
     private val merger = ArchiveMerger(database)
+    private val deletedItems = DeletedItems.get(context)
 
     private val nearby = NearbyLink(
         context,
@@ -653,18 +664,52 @@ class P2PSyncManager private constructor(
         tags = database.tagDao().getAllTags(),
         items = database.archiveDao().getAllItems(),
         crossRefs = database.archiveDao().getAllCrossRefs(),
-        contents = database.itemContentDao().getAllIndexed()
+        contents = database.itemContentDao().getAllIndexed(),
+        deletedItems = deletedItems.all()
     )
 
     /**
      * Merges a peer's snapshot (ArchiveMerger): items by (title, createdAt), the most recently
      * updated version wins; folders by path, tags by name.
      */
+    // First the peer's deletions, then its items but those deleted here
     private suspend fun mergePayload(payload: SyncPayload, route: PeerRoute, secret: String) {
-        val rows = ArchiveRows(payload.folders, payload.tags, payload.items, payload.crossRefs, payload.contents)
+        applyRemoteDeletions(payload.deletedItems.orEmpty())
+        val rows = ArchiveRows(payload.folders, payload.tags, withoutDeleted(payload.items), payload.crossRefs, payload.contents)
         merger.merge(rows, ArchiveMerger.FolderPlacement.ByPath) { path ->
             localizeMedia(path, route, signedHeaders(secret, "GET", "/media/${path?.substringAfterLast('/')}"))
         }
+    }
+
+    /**
+     * Deletes the items a peer deleted for good, unless changed here since (only those in
+     * [allowedItemIds], if given), and remembers the deletions to pass them on.
+     */
+    private suspend fun applyRemoteDeletions(deleted: List<DeletedItem>, allowedItemIds: Set<Long>? = null) {
+        // From another device, a field may be missing whatever Kotlin says
+        @Suppress("SENSELESS_COMPARISON")
+        val valid = deleted.filter { it.title != null && it.itemType != null }
+        if (valid.isEmpty()) return
+        val candidates = database.archiveDao().getAllItems().filter { allowedItemIds == null || it.id in allowedItemIds }
+        val matcher = ItemMatcher(candidates, valid.map { it.identity }) { it.identity }
+        val toDelete = valid.mapNotNull { entry -> matcher.match(entry.identity)?.takeIf { it.updatedAt <= entry.deletedAt } }
+            .distinctBy { it.id }
+        if (toDelete.isNotEmpty()) {
+            database.archiveDao().deleteItems(toDelete)
+            val reminders = ReminderScheduler(context)
+            toDelete.forEach { reminders.cancel(it.id) }
+            toDelete.filter { it.itemType in MEDIA_TYPES }.forEach { FileStorageManager(context).deleteFile(it.contentUrl) }
+            Log.i("P2PSync", "Deleted ${toDelete.size} items deleted on another device")
+        }
+        deletedItems.record(valid)
+    }
+
+    /** [items] without those deleted here after their last change: they must not come back. */
+    private fun withoutDeleted(items: List<ArchiveItem>): List<ArchiveItem> {
+        val deleted = deletedItems.all()
+        if (deleted.isEmpty()) return items
+        val matcher = ItemMatcher(deleted, items.map { it.identity }) { it.identity }
+        return items.filter { item -> matcher.match(item.identity)?.let { item.updatedAt > it.deletedAt } ?: true }
     }
 
     /** Maps a peer's media path to the local media folder, downloading the file if missing. */
@@ -778,7 +823,10 @@ class P2PSyncManager private constructor(
 
     private suspend fun sharedPayload(share: SharedFolders.Share): SharedFolderPayload {
         val rows = ShareSelection.ofFolder(database, share.folderId, includeTrashed = true)
-        return SharedFolderPayload(share.folderId, rows.folders, rows.tags, rows.items, rows.crossRefs, rows.contents)
+        // Only the deletions of items that were in the folder: the rest of the archive is not theirs to know
+        val folderIds = rows.folders.map { it.id }.toSet()
+        val deleted = deletedItems.all().filter { it.folderId in folderIds }
+        return SharedFolderPayload(share.folderId, rows.folders, rows.tags, rows.items, rows.crossRefs, rows.contents, deleted)
     }
 
     private suspend fun mergeShared(
@@ -787,7 +835,10 @@ class P2PSyncManager private constructor(
         payload: SharedFolderPayload,
         route: PeerRoute
     ) {
-        val rows = ArchiveRows(payload.folders, payload.tags, payload.items, payload.crossRefs, payload.contents)
+        // Their deletions only touch the items of the shared folder
+        val sharedItemIds = ShareSelection.ofFolder(database, share.folderId, includeTrashed = true).items.map { it.id }.toSet()
+        applyRemoteDeletions(payload.deletedItems.orEmpty(), sharedItemIds)
+        val rows = ArchiveRows(payload.folders, payload.tags, withoutDeleted(payload.items), payload.crossRefs, payload.contents)
         merger.merge(rows, ArchiveMerger.FolderPlacement.IntoFolder(payload.rootFolderId, share.folderId)) { path ->
             val name = path?.substringAfterLast('/')
             localizeMedia(path, route, signedHeaders(partner.secret, "GET", "/media/$name") + (HEADER_SHARE to share.id))
@@ -965,6 +1016,7 @@ class P2PSyncManager private constructor(
     private fun getLocalIpAddress(): String? = localWifiAddress()
 
     private companion object {
+        val MEDIA_TYPES = setOf(ItemType.PHOTO, ItemType.VIDEO, ItemType.AUDIO, ItemType.DRAWING, ItemType.PDF)
         const val SERVICE_TYPE = "_paperclip-sync._tcp"
         /** NSD TXT attribute with the device's readable name. */
         const val ATTRIBUTE_NAME = "name"
