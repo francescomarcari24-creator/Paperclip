@@ -93,6 +93,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Text
 import com.project.paperclip.ui.components.AppTopBar
 import com.project.paperclip.linkcheck.LinkChecker
@@ -218,6 +222,11 @@ fun FeedScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val snackbarScope = rememberCoroutineScope()
     BackHandler(enabled = selectionMode) { viewModel.clearSelection() }
+    // The top bar's sync button and the feed pulled down from its top
+    val manualSync = rememberManualSync(onResult = { message ->
+        snackbarScope.launch { snackbarHostState.showAppSnackbar(AppSnackbarVisuals(message, icon = Icons.Default.Sync)) }
+    })
+    val pullState = rememberPullToRefreshState()
 
     /** Shown after a swipe: the action is already done, "Annulla" reverts it. */
     fun offerUndo(message: String, trash: Boolean, undo: () -> Unit) {
@@ -274,9 +283,7 @@ fun FeedScreen(
                         onCheckedChange = viewModel::setShowFilters,
                         contentDescription = "Mostra filtri"
                     )
-                    ManualSyncButton(onResult = { message ->
-                        snackbarScope.launch { snackbarHostState.showAppSnackbar(AppSnackbarVisuals(message, icon = Icons.Default.Sync)) }
-                    })
+                    ManualSyncButton(manualSync)
                     IconButton(onClick = onManageFoldersTagsClick) {
                         Icon(Icons.AutoMirrored.Filled.Label, contentDescription = "Cartelle & Etichette")
                     }
@@ -407,107 +414,129 @@ fun FeedScreen(
 
             Spacer(modifier = Modifier.height(4.dp))
 
-            // Main Feed List: cross-fade between the empty state and the list
-            Crossfade(
-                targetState = items.isEmpty(),
-                animationSpec = tween(FEED_ANIM_MS),
-                label = "feedContent"
-            ) { isEmpty ->
-                if (isEmpty) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(32.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "Nessun elemento nell'archivio",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "Tocca '+' per aggiungere link, immagini, audio, note o checklist.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                            )
-                        }
-                    }
-                } else {
-                    // Board layout: one column on phones, more on tablets as the width allows
-                    LazyVerticalStaggeredGrid(
-                        columns = StaggeredGridCells.Adaptive(FEED_COLUMN_MIN_WIDTH),
-                        state = listState,
-                        contentPadding = PaddingValues(start = 6.dp, end = 6.dp, bottom = 88.dp, top = 4.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        if (showResurfaced) {
-                            item(key = "resurface", span = StaggeredGridItemSpan.FullLine) {
-                                ResurfaceSection(
-                                    items = resurfaced,
-                                    onItemClick = onItemClick,
-                                    onDismiss = viewModel::dismissResurfaced,
-                                    onDismissAll = viewModel::dismissAllResurfaced,
-                                    modifier = Modifier.animateItem()
-                                )
+            // Pulled down from the top of the list: syncs with the paired devices, like the sync button
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pullToRefresh(
+                        isRefreshing = manualSync.syncing,
+                        state = pullState,
+                        enabled = manualSync.available && !selectionMode,
+                        onRefresh = manualSync::start
+                    )
+            ) {
+                // Main Feed List: cross-fade between the empty state and the list
+                Crossfade(
+                    targetState = items.isEmpty(),
+                    animationSpec = tween(FEED_ANIM_MS),
+                    label = "feedContent"
+                ) { isEmpty ->
+                    if (isEmpty) {
+                        // Scrollable only so it can be pulled down: a new device starts out empty
+                        LazyColumn(modifier = Modifier.fillMaxSize()) {
+                            item {
+                                Box(
+                                    modifier = Modifier
+                                        .fillParentMaxSize()
+                                        .padding(32.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            text = "Nessun elemento nell'archivio",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Text(
+                                            text = "Tocca '+' per aggiungere link, immagini, audio, note o checklist.",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                        )
+                                    }
+                                }
                             }
                         }
-                        items(
-                            items = items,
-                            key = { it.item.id }
-                        ) { itemWithDetails ->
-                            // Fade cards in and out when filters add or remove them
-                            Box(
-                                modifier = Modifier.animateItem(
-                                    fadeInSpec = tween(FEED_ANIM_MS),
-                                    placementSpec = tween(FEED_ANIM_MS, easing = FastOutSlowInEasing),
-                                    fadeOutSpec = tween(FEED_ANIM_MS)
-                                )
-                            ) {
-                                val itemId = itemWithDetails.item.id
-                                SwipeableCard(
-                                    enabled = !selectionMode,
-                                    onTrash = {
-                                        viewModel.deleteItem(itemWithDetails)
-                                        offerUndo("Spostato nel cestino", trash = true) { viewModel.restoreItems(listOf(itemWithDetails.item)) }
-                                    },
-                                    onArchive = {
-                                        viewModel.setArchived(itemWithDetails.item, archived = true)
-                                        offerUndo("Archiviato", trash = false) { viewModel.setArchived(itemWithDetails.item, archived = false) }
-                                    }
+                    } else {
+                        // Board layout: one column on phones, more on tablets as the width allows
+                        LazyVerticalStaggeredGrid(
+                            columns = StaggeredGridCells.Adaptive(FEED_COLUMN_MIN_WIDTH),
+                            state = listState,
+                            contentPadding = PaddingValues(start = 6.dp, end = 6.dp, bottom = 88.dp, top = 4.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            if (showResurfaced) {
+                                item(key = "resurface", span = StaggeredGridItemSpan.FullLine) {
+                                    ResurfaceSection(
+                                        items = resurfaced,
+                                        onItemClick = onItemClick,
+                                        onDismiss = viewModel::dismissResurfaced,
+                                        onDismissAll = viewModel::dismissAllResurfaced,
+                                        modifier = Modifier.animateItem()
+                                    )
+                                }
+                            }
+                            items(
+                                items = items,
+                                key = { it.item.id }
+                            ) { itemWithDetails ->
+                                // Fade cards in and out when filters add or remove them
+                                Box(
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = tween(FEED_ANIM_MS),
+                                        placementSpec = tween(FEED_ANIM_MS, easing = FastOutSlowInEasing),
+                                        fadeOutSpec = tween(FEED_ANIM_MS)
+                                    )
                                 ) {
-                                FeedCard(
-                                    itemWithDetails = itemWithDetails,
-                                    audioPlayerManager = audioPlayerManager,
-                                    onCardClick = {
-                                        if (selectionMode) viewModel.toggleItemSelection(itemId) else onItemClick(itemId)
-                                    },
-                                    onLongClick = { viewModel.toggleItemSelection(itemId) },
-                                    selectionMode = selectionMode,
-                                    isSelected = itemId in selection,
-                                    onTogglePin = { viewModel.togglePin(itemWithDetails) },
-                                    onToggleArchive = { viewModel.toggleArchive(itemWithDetails) },
-                                    onDeleteItem = {
-                                        viewModel.deleteItem(itemWithDetails)
-                                        Toast.makeText(context, "Spostato nel cestino", Toast.LENGTH_SHORT).show()
-                                    },
-                                    onEditItem = { onEditItemClick(itemId) },
-                                    onToggleRead = { viewModel.setRead(itemWithDetails.item, itemWithDetails.item.isUnread) },
-                                    onOpened = { viewModel.markOpened(itemWithDetails.item) },
-                                    linkBroken = brokenLinks[itemWithDetails.item.id].let { it != null && it == itemWithDetails.item.contentUrl },
-                                    onChecklistToggle = { checklistItemId, isChecked ->
-                                        viewModel.updateChecklistItem(itemWithDetails, checklistItemId, isChecked)
-                                    },
-                                    onOpenVideo = { url, title ->
-                                        activeVideoUrl = Pair(url, title)
+                                    val itemId = itemWithDetails.item.id
+                                    SwipeableCard(
+                                        enabled = !selectionMode,
+                                        onTrash = {
+                                            viewModel.deleteItem(itemWithDetails)
+                                            offerUndo("Spostato nel cestino", trash = true) { viewModel.restoreItems(listOf(itemWithDetails.item)) }
+                                        },
+                                        onArchive = {
+                                            viewModel.setArchived(itemWithDetails.item, archived = true)
+                                            offerUndo("Archiviato", trash = false) { viewModel.setArchived(itemWithDetails.item, archived = false) }
+                                        }
+                                    ) {
+                                    FeedCard(
+                                        itemWithDetails = itemWithDetails,
+                                        audioPlayerManager = audioPlayerManager,
+                                        onCardClick = {
+                                            if (selectionMode) viewModel.toggleItemSelection(itemId) else onItemClick(itemId)
+                                        },
+                                        onLongClick = { viewModel.toggleItemSelection(itemId) },
+                                        selectionMode = selectionMode,
+                                        isSelected = itemId in selection,
+                                        onTogglePin = { viewModel.togglePin(itemWithDetails) },
+                                        onToggleArchive = { viewModel.toggleArchive(itemWithDetails) },
+                                        onDeleteItem = {
+                                            viewModel.deleteItem(itemWithDetails)
+                                            Toast.makeText(context, "Spostato nel cestino", Toast.LENGTH_SHORT).show()
+                                        },
+                                        onEditItem = { onEditItemClick(itemId) },
+                                        onToggleRead = { viewModel.setRead(itemWithDetails.item, itemWithDetails.item.isUnread) },
+                                        onOpened = { viewModel.markOpened(itemWithDetails.item) },
+                                        linkBroken = brokenLinks[itemWithDetails.item.id].let { it != null && it == itemWithDetails.item.contentUrl },
+                                        onChecklistToggle = { checklistItemId, isChecked ->
+                                            viewModel.updateChecklistItem(itemWithDetails, checklistItemId, isChecked)
+                                        },
+                                        onOpenVideo = { url, title ->
+                                            activeVideoUrl = Pair(url, title)
+                                        }
+                                    )
                                     }
-                                )
                                 }
                             }
                         }
                     }
                 }
+                PullToRefreshDefaults.Indicator(
+                    state = pullState,
+                    isRefreshing = manualSync.syncing,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
             }
         }
     }
