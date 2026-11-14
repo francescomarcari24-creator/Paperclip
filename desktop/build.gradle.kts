@@ -1,0 +1,158 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+
+plugins {
+    alias(app.plugins.kotlin.jvm)
+    alias(app.plugins.compose.compiler)
+    alias(app.plugins.ksp)
+    alias(libs.plugins.compose.multiplatform)
+}
+
+/**
+ * Sources of the phone app compiled here exactly as they are, read only: the files with no
+ * Android dependency. The phone app never changes for the desktop; when one of these files
+ * changes there, the desktop picks the change up at its next build. Android-only parts (opening
+ * the database, files picked through URIs...) have desktop versions in com.project.paperclip.desktop.
+ */
+val phoneSources = listOf(
+    "com/project/paperclip/backup/BackupCrypto.kt",
+    "com/project/paperclip/data/local/ArchiveDao.kt",
+    "com/project/paperclip/data/local/Converters.kt",
+    "com/project/paperclip/data/local/FolderDao.kt",
+    "com/project/paperclip/data/local/ItemContentDao.kt",
+    "com/project/paperclip/data/local/TagDao.kt",
+    "com/project/paperclip/data/model/ArchiveItem.kt",
+    "com/project/paperclip/data/model/ArchiveItemWithDetails.kt",
+    "com/project/paperclip/data/model/ArticleHighlight.kt",
+    "com/project/paperclip/data/model/ChecklistItem.kt",
+    "com/project/paperclip/data/model/Folder.kt",
+    "com/project/paperclip/data/model/FolderTree.kt",
+    "com/project/paperclip/data/model/ItemContent.kt",
+    "com/project/paperclip/data/model/ItemTagCrossRef.kt",
+    "com/project/paperclip/data/model/ItemType.kt",
+    "com/project/paperclip/data/model/PdfHighlight.kt",
+    "com/project/paperclip/data/model/Tag.kt",
+    "com/project/paperclip/util/LinkPreviewFetcher.kt",
+    "com/project/paperclip/util/LinkUrls.kt",
+    "com/project/paperclip/util/RichText.kt",
+    "com/project/paperclip/util/SocialEmbed.kt",
+)
+
+/**
+ * The files above, copied fresh from the phone app at every build into build/phoneSources and
+ * compiled from there (Room's code generator would see every file of a filtered source folder).
+ * Edit them in app/, never in the copy.
+ */
+val syncPhoneSources = tasks.register<Sync>("syncPhoneSources") {
+    from("../app/src/main/java") { include(phoneSources) }
+    into(layout.buildDirectory.dir("phoneSources"))
+}
+
+kotlin {
+    jvmToolchain(17)
+    sourceSets.main {
+        kotlin.srcDir(syncPhoneSources)
+    }
+}
+
+dependencies {
+    // Needed by the phone sources, same versions as the phone app
+    implementation(app.androidx.room.runtime)
+    ksp(app.androidx.room.compiler)
+    implementation(app.gson)
+    implementation(app.jsoup)
+
+    implementation(libs.kotlinx.coroutines.core)
+    // Coroutines on the Swing event thread, where Compose for desktop runs
+    implementation(libs.kotlinx.coroutines.swing)
+    // SQLite compiled into the app: unlike Android, Windows has no system SQLite for Room
+    implementation(libs.sqlite.bundled)
+    // Skia runtime for the OS and architecture of the machine running the build (x64 or ARM64)
+    implementation(compose.desktop.currentOs)
+    implementation(libs.compose.material3)
+
+    testImplementation(app.junit)
+}
+
+ksp {
+    arg("room.generateKotlin", "true")
+}
+
+/** Test classes, also run by [testPackagedRuntime]. */
+val testClassNames = listOf(
+    "com.project.paperclip.desktop.BackupArchiveTest",
+    "com.project.paperclip.desktop.DesktopImportTest",
+    "com.project.paperclip.desktop.PhoneSchemaTest",
+)
+
+compose.desktop {
+    application {
+        mainClass = "com.project.paperclip.desktop.MainKt"
+        // A full JDK 21 (with jpackage) builds the bundled runtime and the installer; Gradle finds
+        // or downloads it. Android Studio's own JDK has no jpackage.
+        javaHome = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+            .get().metadata.installationPath.asFile.absolutePath
+        nativeDistributions {
+            // The Java runtime bundled with the app holds only these modules. jdk.unsupported:
+            // Gson creates Kotlin data classes (backup rows) through sun.misc.Unsafe; without it
+            // every backup import fails. testPackagedRuntime runs the tests on this runtime.
+            modules("java.sql", "jdk.unsupported", "java.naming")
+            // jpackage builds for the host only: the ARM64 package is made on an ARM64 machine
+            targetFormats(TargetFormat.Msi, TargetFormat.Exe)
+            packageName = "Paperclip"
+            packageVersion = "1.0.0"
+            windows {
+                menuGroup = "Paperclip"
+                // Stable id, so a new version replaces the installed one
+                upgradeUuid = "6f3c2b8e-4f4d-4a0e-9a63-2d5c4f1b7e21"
+            }
+        }
+    }
+}
+
+/**
+ * A twin of the Java runtime bundled with the app: same JDK, same modules (read from the
+ * bundled one), but with java.exe, which the bundled one leaves out.
+ */
+val testRuntimeImage = tasks.register("testRuntimeImage") {
+    dependsOn("createRuntimeImage")
+    val release = layout.buildDirectory.file("compose/tmp/main/runtime/release")
+    val output = layout.buildDirectory.dir("testRuntime")
+    val jlink = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+        .map { it.metadata.installationPath.file("bin/jlink.exe").asFile.absolutePath }
+    inputs.file(release)
+    outputs.dir(output)
+    doLast {
+        val modules = release.get().asFile.readLines()
+            .first { it.startsWith("MODULES=") }.substringAfter('=').trim('"').replace(' ', ',')
+        val target = output.get().asFile.apply { deleteRecursively() }
+        val process = ProcessBuilder(jlink.get(), "--add-modules", modules, "--output", target.absolutePath)
+            .inheritIO().start()
+        check(process.waitFor() == 0) { "jlink failed" }
+    }
+}
+
+/**
+ * The tests again, on the twin of the runtime that ships with the app, so a module missing from
+ * it fails here instead of in the installed app (as backup import once did). Part of `check`.
+ */
+val testPackagedRuntime = tasks.register<JavaExec>("testPackagedRuntime") {
+    group = "verification"
+    description = "Runs the tests on the Java runtime bundled with the packaged app."
+    dependsOn(testRuntimeImage, tasks.testClasses)
+    executable(layout.buildDirectory.file("testRuntime/bin/java.exe").get().asFile.absolutePath)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "org.junit.runner.JUnitCore"
+    args(testClassNames)
+    environment("PAPERCLIP_TEST_BACKUP", System.getenv("PAPERCLIP_TEST_BACKUP").orEmpty())
+    environment("PAPERCLIP_TEST_BACKUP_PASSWORD", System.getenv("PAPERCLIP_TEST_BACKUP_PASSWORD").orEmpty())
+}
+
+tasks.test {
+    // A real phone backup for the tests, kept outside the repo (those tests skip when not set)
+    environment("PAPERCLIP_TEST_BACKUP", System.getenv("PAPERCLIP_TEST_BACKUP").orEmpty())
+    environment("PAPERCLIP_TEST_BACKUP_PASSWORD", System.getenv("PAPERCLIP_TEST_BACKUP_PASSWORD").orEmpty())
+}
+
+tasks.check {
+    dependsOn(testPackagedRuntime)
+}

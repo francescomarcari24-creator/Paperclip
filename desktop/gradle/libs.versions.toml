@@ -1,0 +1,18 @@
+# Desktop-only dependencies. Everything the phone app also uses (Kotlin, Room, Gson, jsoup,
+# JUnit) comes from the phone's catalog, `app`, so the versions stay the same.
+
+[versions]
+composeMultiplatform = "1.12.2"
+composeMultiplatformMaterial3 = "1.9.0"
+kotlinxCoroutines = "1.10.2"
+# Same androidx.sqlite version Room uses
+sqlite = "2.6.2"
+
+[libraries]
+compose-material3 = { group = "org.jetbrains.compose.material3", name = "material3", version.ref = "composeMultiplatformMaterial3" }
+kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "kotlinxCoroutines" }
+kotlinx-coroutines-swing = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-swing", version.ref = "kotlinxCoroutines" }
+sqlite-bundled = { group = "androidx.sqlite", name = "sqlite-bundled", version.ref = "sqlite" }
+
+[plugins]
+compose-multiplatform = { id = "org.jetbrains.compose", version.ref = "composeMultiplatform" }
