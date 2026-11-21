@@ -74,6 +74,17 @@ desktop/
   - copia offline degli articoli con evidenziazioni e note, compatibili con quelle del telefono: il testo di riferimento è lo stesso `textContent` che il WebView del telefono calcola (verificato con Chrome headless su un articolo vero: 6370 caratteri identici);
   - PDF con le evidenziazioni del telefono, nuove evidenziazioni trascinando sul testo, cambio colore ed eliminazione.
 - **Hotspot del telefono** (21/11/2026, versione 1.0.2): un telefono che fa da hotspot non usa mDNS sulla sua interfaccia hotspot (Android 17, `dumpsys servicediscovery`: 0 query, nessun socket su `swlan0`; telefono e tablet si vedevano solo via Bluetooth). Il PC allora cerca Paperclip sul gateway (`sync/HotspotFinder`: porte 32768-60999, riconosciuto dalla risposta esatta del suo server), riconosce il telefono associato con una richiesta firmata e avvia lui associazione e sync (subito, dopo ogni modifica e ogni 2 minuti). Provato col telefono vero: trovato in 11 s, note sincronizzate nei due sensi.
+- **Funzioni del telefono portate sul PC** (21/11/2026, versioni 1.0.5-1.0.6):
+  - backup manuale e automatico (cartella scelta, ultimi file `paperclip_auto_*`), password dei backup salvata con DPAPI, file `.paperclip` (apertura con doppio clic, condivisione dal dettaglio), pagina HTML, esportazione Markdown/segnalibri/CSV Readwise;
+  - promemoria come notifiche di Windows (Apri, Tra 10 min, Fatto), icona nell'area di notifica, avvio con Windows ridotto a icona, una sola istanza, Windows Hello per vedere gli elementi privati;
+  - copia offline creata dal PC (Readability4J), Evidenziazioni, lettura ad alta voce con le voci di Windows (System.Speech), Riscopri;
+  - selezione multipla (Ctrl/Maiusc), regole automatiche, feed RSS, importazione da altre app (segnalibri, Pocket, Google Keep), controllo dei link rotti.
+- **Tutti i tipi di elemento del telefono** (versione 1.0.7):
+  - **Disegno**: tela 1080×1080 su bianco salvata in PNG, gli stessi 8 colori e 3 spessori del telefono, gomma, annulla e ripeti; si può modificare un disegno o disegnare su una foto (nuovo JPEG alle dimensioni della foto);
+  - **Registrazione audio** dal microfono, in WAV mono 22 kHz (Java non codifica AAC; il telefono riproduce e trascrive il WAV);
+  - **Foto e video**: si apre la Fotocamera di Windows e quello che salva nel Rullino diventa un elemento per 15 minuti (Java non accede alla webcam);
+  - **PDF da immagini**, l'equivalente dello scanner: una pagina A4 per immagine, orientata come l'immagine;
+  - note, checklist, link e file importati c'erano già.
 - **Problemi trovati e risolti:**
   - **Percorsi dei file multimediali:** Windows usa `\`, il telefono riconosce i file cercando `/media/`. Il desktop scrive sempre i percorsi con `/` e accetta anche `\` in ingresso.
   - **Importazione fallita nell'app installata:** al runtime Java ridotto mancava il modulo `jdk.unsupported`, che serve a Gson. Ora è incluso, e un test lo controlla (vedi sotto).
@@ -132,7 +143,6 @@ Ultima esecuzione (21/11/2026, JDK ARM64, backup vero): 24 test superati, sia co
 
 ## Prossimi passi
 
-1. **Copia offline creata dal PC:** oggi la crea il telefono e arriva con la sync (Readability gira solo nel suo WebView); sul PC servirebbe un estrattore JVM (es. Readability4J).
-2. **Esportare backup** dall'interfaccia e verificare che il telefono li importi; file `.paperclip`.
-3. **Funzioni Windows:** promemoria come notifiche, icona nella tray, Windows Hello per gli elementi privati, OCR e sintesi vocale di Windows.
-4. **Dimensioni:** l'MSI pesa circa 119 MB (runtime Java, Skia, icone Material complete); ProGuard sulle icone lo ridurrebbe.
+1. **Da provare sul PC vero:** promemoria, Windows Hello, lettura ad alta voce, disegno, registrazione, fotocamera, PDF da immagini.
+2. **Ancora solo sul telefono:** trascrizione dell'audio, OCR di foto e PDF scansionati (arrivano con la sync), cartelle condivise con altre persone, Nearby senza Wi-Fi.
+3. **Dimensioni:** l'MSI pesa circa 119 MB (runtime Java, Skia, icone Material complete); ProGuard sulle icone lo ridurrebbe.
