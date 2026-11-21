@@ -90,6 +90,7 @@ fun FeedPane(
         is Pane.Editor -> p.itemId
         is Pane.Reader -> p.itemId
         is Pane.Pdf -> p.itemId
+        is Pane.Drawing -> p.itemId
         else -> null
     }
 

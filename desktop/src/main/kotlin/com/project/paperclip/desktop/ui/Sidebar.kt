@@ -66,6 +66,8 @@ fun Sidebar(
     onShareFolder: (Folder) -> Unit = {},
     onSettings: () -> Unit = {},
     onHighlights: () -> Unit = {},
+    onCamera: () -> Unit = {},
+    onPdfFromImages: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val section by state.section.collectAsState()
@@ -80,7 +82,7 @@ fun Sidebar(
             .verticalScroll(rememberScrollState())
             .padding(vertical = 12.dp)
     ) {
-        NewItemButton(onNew, onImportFiles, Modifier.padding(horizontal = 12.dp).fillMaxWidth())
+        NewItemButton(onNew, onImportFiles, onCamera, onPdfFromImages, Modifier.padding(horizontal = 12.dp).fillMaxWidth())
         Spacer(Modifier.height(12.dp))
 
         SidebarRow("Tutti", Icons.Outlined.Inbox, section == Section.All) { state.select(Section.All) }
@@ -140,7 +142,7 @@ fun Sidebar(
 }
 
 @Composable
-private fun NewItemButton(onNew: (ItemType) -> Unit, onImportFiles: () -> Unit, modifier: Modifier) {
+private fun NewItemButton(onNew: (ItemType) -> Unit, onImportFiles: () -> Unit, onCamera: () -> Unit, onPdfFromImages: () -> Unit, modifier: Modifier) {
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         androidx.compose.material3.Button(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
@@ -149,17 +151,28 @@ private fun NewItemButton(onNew: (ItemType) -> Unit, onImportFiles: () -> Unit, 
             Text("Nuovo")
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            listOf(ItemType.NOTE, ItemType.CHECKLIST, ItemType.LINK).forEach { type ->
+            // Every kind the phone creates: written here, drawn, recorded, captured, scanned or imported
+            listOf(ItemType.NOTE to "Nota", ItemType.CHECKLIST to "Checklist", ItemType.LINK to "Link", ItemType.DRAWING to "Disegno", ItemType.AUDIO to "Registrazione audio").forEach { (type, label) ->
                 DropdownMenuItem(
-                    text = { Text(type.label) },
+                    text = { Text(label) },
                     leadingIcon = { Icon(type.icon, contentDescription = null) },
                     onClick = { open = false; onNew(type) }
                 )
             }
             HorizontalDivider()
             DropdownMenuItem(
-                text = { Text("Importa file…") },
+                text = { Text("Foto o video dalla fotocamera") },
                 leadingIcon = { Icon(ItemType.PHOTO.icon, contentDescription = null) },
+                onClick = { open = false; onCamera() }
+            )
+            DropdownMenuItem(
+                text = { Text("PDF da immagini (scansione)…") },
+                leadingIcon = { Icon(ItemType.PDF.icon, contentDescription = null) },
+                onClick = { open = false; onPdfFromImages() }
+            )
+            DropdownMenuItem(
+                text = { Text("Importa file (foto, video, audio, PDF)…") },
+                leadingIcon = { Icon(ItemType.VIDEO.icon, contentDescription = null) },
                 onClick = { open = false; onImportFiles() }
             )
         }

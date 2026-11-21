@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RestoreFromTrash
+import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import com.project.paperclip.desktop.readaloud.ReadAloud
@@ -132,6 +133,11 @@ fun DetailPane(
                 Action("Elimina definitivamente", Icons.Outlined.DeleteForever) { confirmDelete = true }
             } else if (!item.isPrivate || unlocked) {
                 Action("Modifica (Ctrl+E)", Icons.Outlined.Edit) { state.edit(item.id, item.itemType) }
+                if (item.itemType == ItemType.DRAWING || item.itemType == ItemType.PHOTO) {
+                    Action(if (item.itemType == ItemType.PHOTO) "Disegna sulla foto" else "Modifica il disegno", Icons.Outlined.Brush) {
+                        state.pane.value = Pane.Drawing(item.id)
+                    }
+                }
                 Action(
                     item.reminderMinutes?.let { "Promemoria: " + ReminderTimes.describe(it, item.reminderDays) } ?: "Promemoria",
                     if (item.reminderMinutes != null) Icons.Outlined.NotificationsActive else Icons.Outlined.NotificationAdd,

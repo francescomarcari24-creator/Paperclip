@@ -101,6 +101,10 @@ class ScreenshotTest {
             state.clearSelection()
             state.pane.value = com.project.paperclip.desktop.ui.Pane.Highlights
             shot("09_highlights")
+            state.pane.value = com.project.paperclip.desktop.ui.Pane.Drawing(null)
+            shot("10_drawing")
+            state.pane.value = com.project.paperclip.desktop.ui.Pane.Recorder
+            shot("11_recorder")
         }
     }
 }

@@ -200,6 +200,33 @@ private fun FrameWindowScope.App(window: ComposeWindow, services: AppServices, o
     }
 
     val actions = remember { FileActions(services) { message(it) } }
+
+    // Photos and videos saved by Windows' Camera app become items, like the phone's capture
+    val camera = remember {
+        com.project.paperclip.desktop.media.WindowsCamera(services.scope) { files ->
+            val folderId = (state.section.value as? Section.InFolder)?.folderId
+            val result = FileImport.import(files, repository, folderId)
+            result.imported.lastOrNull()?.let { state.open(it) }
+            message(if (result.imported.size == 1) "Aggiunto dalla fotocamera" else "Aggiunti dalla fotocamera: ${result.imported.size}")
+        }
+    }
+
+    /** The phone's document scanner, on the PC: pictures chosen in order become one PDF. */
+    fun pdfFromImages() {
+        val images = FilePickers.open("Scegli le immagini, nell'ordine delle pagine", multiple = true, parent = window)
+            .filter { FileImport.typeOf(it) == ItemType.PHOTO }
+            .sortedBy { it.name }
+        if (images.isEmpty()) return
+        scope.launch {
+            busy = true
+            runCatching {
+                val title = "Scansione del " + java.text.SimpleDateFormat("d MMM yyyy HH:mm", java.util.Locale.ITALIAN).format(java.util.Date())
+                FileImport.imagesToPdf(images, repository, (state.section.value as? Section.InFolder)?.folderId, title)
+            }.onSuccess { state.open(it); message("PDF di ${images.size} pagine creato") }
+                .onFailure { message("PDF non creato: ${it.message}") }
+            busy = false
+        }
+    }
     val writing by actions.busy.collectAsState()
 
     LaunchedEffect(Unit) { repository.purgeExpiredTrash() }
@@ -317,6 +344,10 @@ private fun FrameWindowScope.App(window: ComposeWindow, services: AppServices, o
             Item("Nuova nota", shortcut = KeyShortcut(Key.N, ctrl = true)) { state.create(ItemType.NOTE) }
             Item("Nuova checklist") { state.create(ItemType.CHECKLIST) }
             Item("Nuovo link", shortcut = KeyShortcut(Key.L, ctrl = true)) { state.create(ItemType.LINK) }
+            Item("Nuovo disegno") { state.create(ItemType.DRAWING) }
+            Item("Nuova registrazione audio") { state.create(ItemType.AUDIO) }
+            Item("Foto o video dalla fotocamera") { if (!camera.open()) message("Fotocamera di Windows non disponibile") }
+            Item("PDF da immagini (scansione)…") { pdfFromImages() }
             Item("Importa file…") { importFiles(FilePickers.open("Importa file in Paperclip", multiple = true, parent = window)) }
             Item("Apri un file .paperclip…") {
                 FilePickers.open("Apri un pacchetto o un backup di Paperclip", parent = window).firstOrNull()?.let { importFiles(listOf(it)) }
@@ -366,6 +397,11 @@ private fun FrameWindowScope.App(window: ComposeWindow, services: AppServices, o
             onShareFolder = { actions.shareFolder(it) },
             settings = { SettingsPane(services, actions, state, onClose = { state.closePane() }, onMessage = ::message) },
             onShareItems = { actions.shareItems(it) },
+            onCamera = {
+                if (camera.open()) message("Fotocamera di Windows aperta: le foto e i video che scatti finiscono in Paperclip")
+                else message("Fotocamera di Windows non disponibile")
+            },
+            onPdfFromImages = { pdfFromImages() },
             onOpenHighlights = { item ->
                 state.pane.value = if (item.itemType == ItemType.PDF) Pane.Pdf(item.id) else Pane.Reader(item.id)
             },

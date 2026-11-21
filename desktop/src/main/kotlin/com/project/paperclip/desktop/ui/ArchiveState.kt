@@ -51,6 +51,10 @@ sealed interface Pane {
     data object Settings : Pane
     /** "Evidenziazioni": every highlight. */
     data object Highlights : Pane
+    /** A new drawing ([itemId] null), a drawing to change, or a photo to draw on. */
+    data class Drawing(val itemId: Long?) : Pane
+    /** A recording from the microphone. */
+    data object Recorder : Pane
 }
 
 /**
@@ -190,7 +194,12 @@ class ArchiveState(val repository: DesktopRepository, val scope: CoroutineScope)
     }
 
     fun create(type: ItemType) {
-        pane.value = Pane.Editor(null, type)
+        pane.value = when (type) {
+            // Made with their own tools, as on the phone
+            ItemType.DRAWING -> Pane.Drawing(null)
+            ItemType.AUDIO -> Pane.Recorder
+            else -> Pane.Editor(null, type)
+        }
     }
 
     fun closePane() {

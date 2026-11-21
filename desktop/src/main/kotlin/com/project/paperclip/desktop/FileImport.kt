@@ -72,6 +72,37 @@ object FileImport {
         Result(imported, skipped)
     }
 
+    /**
+     * Pages from pictures, as the phone's document scanner makes one PDF from several shots:
+     * each image fills an A4 page of its orientation, in the order given. Returns the new item.
+     */
+    suspend fun imagesToPdf(images: List<File>, repository: DesktopRepository, folderId: Long?, title: String): Long = withContext(Dispatchers.IO) {
+        val name = "media_${System.currentTimeMillis()}_${UUID.randomUUID()}.pdf"
+        val target = File(DesktopStorage.mediaDir, name)
+        org.apache.pdfbox.pdmodel.PDDocument().use { document ->
+            images.forEach { file ->
+                val image = org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject.createFromFileByContent(file, document)
+                val a4 = org.apache.pdfbox.pdmodel.common.PDRectangle.A4
+                val landscape = image.width > image.height
+                val page = org.apache.pdfbox.pdmodel.PDPage(if (landscape) org.apache.pdfbox.pdmodel.common.PDRectangle(a4.height, a4.width) else a4)
+                document.addPage(page)
+                val box = page.mediaBox
+                val scale = minOf(box.width / image.width, box.height / image.height)
+                val w = image.width * scale
+                val h = image.height * scale
+                org.apache.pdfbox.pdmodel.PDPageContentStream(document, page).use { content ->
+                    content.drawImage(image, (box.width - w) / 2, (box.height - h) / 2, w, h)
+                }
+            }
+            document.save(target)
+        }
+        val now = System.currentTimeMillis()
+        repository.saveItemWithTags(
+            ArchiveItem(title = title, itemType = ItemType.PDF, contentUrl = BackupArchive.localMediaPath(DesktopStorage.mediaDir, name), folderId = folderId, createdAt = now, updatedAt = now),
+            emptyList()
+        )
+    }
+
     /** Duration of formats Java can read (WAV, AIFF); null for the others. */
     fun audioDurationMs(file: File): Long? = runCatching {
         AudioSystem.getAudioFileFormat(file).let { format ->

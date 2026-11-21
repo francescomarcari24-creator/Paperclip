@@ -110,6 +110,7 @@ val testClassNames = listOf(
     "com.project.paperclip.desktop.resurface.ResurfaceTest",
     "com.project.paperclip.desktop.content.DesktopIndexerTest",
     "com.project.paperclip.desktop.organize.OrganizeTest",
+    "com.project.paperclip.desktop.CreateTypesTest",
 )
 
 /**
@@ -140,7 +141,7 @@ compose.desktop {
             targetFormats(TargetFormat.Msi)
             packageName = "Paperclip"
             // Raise it for every installer given out: a new MSI replaces an older installed version
-            packageVersion = "1.0.6"
+            packageVersion = "1.0.7"
             description = "Archivio personale di link, note, foto e documenti"
             // Packages and backups open in Paperclip from Explorer (the phone's MIME type)
             fileAssociation(
