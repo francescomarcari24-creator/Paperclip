@@ -124,7 +124,7 @@ compose.desktop {
             // jpackage builds for the host only: the ARM64 package is made on an ARM64 machine
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "Paperclip"
-            packageVersion = "1.0.0"
+            packageVersion = "1.0.2"
             description = "Archivio personale di link, note, foto e documenti"
             vendor = "Paperclip"
             windows {

@@ -73,6 +73,7 @@ desktop/
 - **Fase 6, lettore:**
   - copia offline degli articoli con evidenziazioni e note, compatibili con quelle del telefono: il testo di riferimento è lo stesso `textContent` che il WebView del telefono calcola (verificato con Chrome headless su un articolo vero: 6370 caratteri identici);
   - PDF con le evidenziazioni del telefono, nuove evidenziazioni trascinando sul testo, cambio colore ed eliminazione.
+- **Hotspot del telefono** (21/11/2026, versione 1.0.2): un telefono che fa da hotspot non usa mDNS sulla sua interfaccia hotspot (Android 17, `dumpsys servicediscovery`: 0 query, nessun socket su `swlan0`; telefono e tablet si vedevano solo via Bluetooth). Il PC allora cerca Paperclip sul gateway (`sync/HotspotFinder`: porte 32768-60999, riconosciuto dalla risposta esatta del suo server), riconosce il telefono associato con una richiesta firmata e avvia lui associazione e sync (subito, dopo ogni modifica e ogni 2 minuti). Provato col telefono vero: trovato in 11 s, note sincronizzate nei due sensi.
 - **Problemi trovati e risolti:**
   - **Percorsi dei file multimediali:** Windows usa `\`, il telefono riconosce i file cercando `/media/`. Il desktop scrive sempre i percorsi con `/` e accetta anche `\` in ingresso.
   - **Importazione fallita nell'app installata:** al runtime Java ridotto mancava il modulo `jdk.unsupported`, che serve a Gson. Ora è incluso, e un test lo controlla (vedi sotto).
@@ -107,14 +108,14 @@ Ultima esecuzione (21/11/2026, JDK ARM64, backup vero): 24 test superati, sia co
 
 ## Problemi aperti
 
-1. **Sync con un telefono vero non ancora provata:** il protocollo è ricopiato dal telefono e provato tra due istanze del PC; l'associazione con il telefono va verificata sul campo.
+1. **L'MSI non sostituisce la versione precedente:** l'azione `JpFindRelatedProducts` di jpackage cancella `JP_UPGRADABLE_FOUND` e `MIGRATE` (visto nel log di `msiexec /l*v`), così `RemoveExistingProducts` non rimuove nulla e in "App installate" restano più versioni nella stessa cartella. I file sono quelli dell'ultima, ma va risolto (template WiX o disinstallazione della precedente).
 2. **Se l'app Android cambia il database** (nuova versione, nuova migrazione), `PhoneSchemaTest` fallisce. Va aggiornato `DesktopDatabase`, scritta la migrazione per il desktop e aggiunto il nuovo hash in `phoneIdentityHashes`.
 3. **Codice duplicato dal telefono**, perché quei file dipendono da Android: formato dei backup (`BackupArchive`), protocollo e merge della sync (`sync/`), impaginazione del lettore (`ArticleLayout`). Una modifica al protocollo o al lettore sul telefono va ripetuta qui.
 4. **Memoria:** circa 430 MB all'avvio (JVM più Skia), da ottimizzare.
 
 ## Prossimi passi
 
-1. **Provare la sincronizzazione con il telefono** (associazione, sync nei due sensi, media, eliminazioni).
+1. **Aggiornamenti dell'MSI** (problema aperto 1).
 2. **Copia offline creata dal PC:** oggi la crea il telefono e arriva con la sync (Readability gira solo nel suo WebView); sul PC servirebbe un estrattore JVM (es. Readability4J).
 3. **Esportare backup** dall'interfaccia e verificare che il telefono li importi; file `.paperclip`.
 4. **Funzioni Windows:** promemoria come notifiche, icona nella tray, Windows Hello per gli elementi privati, OCR e sintesi vocale di Windows.

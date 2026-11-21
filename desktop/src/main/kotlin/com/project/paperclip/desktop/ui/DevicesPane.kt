@@ -55,6 +55,7 @@ fun DevicesPane(sync: DesktopSync, onClose: () -> Unit, onMessage: (String) -> U
     val syncing by sync.syncing.collectAsState()
     val address by sync.address.collectAsState()
     val lastSync by sync.lastSync.collectAsState()
+    val searchingHotspot by sync.searchingHotspot.collectAsState()
     val scope = rememberCoroutineScope()
     var unpair by remember { mutableStateOf<String?>(null) }
 
@@ -98,7 +99,7 @@ fun DevicesPane(sync: DesktopSync, onClose: () -> Unit, onMessage: (String) -> U
                 DeviceRow(
                     name = device.name,
                     detail = buildString {
-                        append(if (peer != null) "Raggiungibile" else "Non in rete")
+                        append(if (peer == null) "Non in rete" else if (peer.viaScan) "Raggiungibile (hotspot di questo PC)" else "Raggiungibile")
                         lastSync[device.deviceId]?.let { append(" · sincronizzato ${formatDate(it)}") }
                     },
                 ) {
@@ -118,17 +119,21 @@ fun DevicesPane(sync: DesktopSync, onClose: () -> Unit, onMessage: (String) -> U
 
             val others = peers.filter { peer -> trusted.none { it.deviceId == peer.deviceId } }
             Spacer(Modifier.height(24.dp))
-            Text("Sulla rete locale", style = MaterialTheme.typography.titleSmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Sulla rete locale", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                if (searchingHotspot) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                TextButton(enabled = !searchingHotspot, onClick = { sync.searchHotspot() }) { Text("Cerca il telefono dell'hotspot") }
+            }
             Spacer(Modifier.height(8.dp))
             if (others.isEmpty()) {
                 Text(
-                    "Nessun altro dispositivo Paperclip trovato. Il telefono deve avere aperta la schermata di sincronizzazione (o la sincronizzazione automatica attiva) ed essere sulla stessa rete.",
+                    "Nessun altro dispositivo Paperclip trovato. Il telefono deve avere aperta la schermata di sincronizzazione (o la sincronizzazione automatica attiva) ed essere sulla stessa rete. Se il PC usa l'hotspot del telefono, il telefono non può vederlo: lo cerca il PC (pulsante qui sopra), poi associa da qui.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             others.forEach { peer ->
-                DeviceRow(name = peer.name, detail = "${peer.ip} · non associato") {
+                DeviceRow(name = peer.name, detail = "${peer.ip} · " + (if (peer.viaScan) "hotspot di questo PC, " else "") + "non associato") {
                     OutlinedButton(onClick = { sync.requestPairing(peer) }) { Text("Associa") }
                 }
             }

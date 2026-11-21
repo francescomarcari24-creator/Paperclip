@@ -39,8 +39,12 @@ import javax.jmdns.ServiceEvent
 import javax.jmdns.ServiceInfo
 import javax.jmdns.ServiceListener
 
-/** A Paperclip device found on the local network. */
-data class Peer(val serviceName: String, val deviceId: String, val name: String, val ip: String, val port: Int)
+/**
+ * A Paperclip device found on the local network. [viaScan]: found by [HotspotFinder] (the phone
+ * whose hotspot this PC uses), not by mDNS: that phone can't see this PC, so the PC starts every
+ * exchange. Its [deviceId] is empty until it is known (pairing, or a signed probe).
+ */
+data class Peer(val serviceName: String, val deviceId: String, val name: String, val ip: String, val port: Int, val viaScan: Boolean = false)
 
 /** A pairing waiting for the user to compare [code] on the two screens. */
 data class PendingPairing(val deviceId: String, val name: String, val code: String, val secret: String, val outgoing: Boolean)
@@ -117,9 +121,9 @@ class DesktopSync(
         jobs += scope.launch(Dispatchers.IO) {
             while (isActive) {
                 val address = lanAddress()
-                if (address?.hostAddress != _address.value) {
-                    restartDiscovery(address)
-                }
+                val changed = address?.hostAddress != _address.value
+                if (changed) restartDiscovery(address)
+                runCatching { checkHotspot(force = false, networkChanged = changed) }
                 delay(15_000)
             }
         }
@@ -128,7 +132,7 @@ class DesktopSync(
             database.invalidationTracker.createFlow("archive_items", "folders", "tags", "item_tag_cross_ref", emitInitialState = false)
                 .debounce(CHANGE_DEBOUNCE_MS)
                 .collect {
-                    val paired = _peers.value.filter { trusted.byId(it.deviceId) != null }
+                    val paired = _peers.value.filter { pairedWith(it) != null }
                     if (paired.isEmpty()) return@collect
                     if (archiveFingerprint() == lastSyncedFingerprint) return@collect
                     paired.forEach { syncNow(it) }
@@ -197,13 +201,98 @@ class DesktopSync(
                 val name = info.getPropertyString(Protocol.ATTRIBUTE_NAME)?.takeIf { it.isNotBlank() }
                     ?: trusted.byId(id)?.name ?: id
                 val peer = Peer(event.name, id, name, ip, info.port)
-                _peers.update { list -> list.filterNot { it.serviceName == peer.serviceName } + peer }
+                // Seen over mDNS: the address found by scanning the hotspot is no longer needed
+                _peers.update { list -> list.filterNot { it.serviceName == peer.serviceName || (it.viaScan && it.ip == peer.ip) } + peer }
                 if (name != id) trusted.rename(id, name)
                 onPeerFound(peer)
             }
         })
         _status.value = "In attesa dei dispositivi sulla rete locale"
     }
+
+    // region Phone hotspot
+
+    /** The phone found on the hotspot's gateway: its address and port, while it answers. */
+    @Volatile private var hotspotPeer: Peer? = null
+    @Volatile private var lastHotspotScan = 0L
+    @Volatile private var hotspotSeenOnNetwork = false
+    private val hotspotMutex = Mutex()
+
+    private val _searchingHotspot = MutableStateFlow(false)
+    val searchingHotspot: StateFlow<Boolean> = _searchingHotspot.asStateFlow()
+
+    /** Looks for Paperclip on the phone whose hotspot this PC uses (the "Cerca" button). */
+    fun searchHotspot() {
+        scope.launch(Dispatchers.IO) { checkHotspot(force = true, networkChanged = false) }
+    }
+
+    /**
+     * Keeps [hotspotPeer] up to date: checks the known port, and scans the gateway for Paperclip
+     * when the network changed, when asked, or when a phone found here before stopped answering
+     * (a restarted server has a new port). A gateway already seen over mDNS needs none of this.
+     */
+    private suspend fun checkHotspot(force: Boolean, networkChanged: Boolean) = hotspotMutex.withLock {
+        if (networkChanged) {
+            hotspotPeer?.let { old -> _peers.update { list -> list - old } }
+            hotspotPeer = null
+            hotspotSeenOnNetwork = false
+        }
+        val local = _address.value ?: return@withLock
+        val gateway = HotspotFinder.gatewayOf(local) ?: return@withLock
+        if (_peers.value.any { it.ip == gateway && !it.viaScan }) return@withLock
+        val known = hotspotPeer
+        if (known != null && known.ip == gateway && HotspotFinder.isPaperclip(gateway, known.port, deviceId)) {
+            onHotspotPeer(known)
+            return@withLock
+        }
+        known?.let { old -> _peers.update { list -> list - old } }
+        hotspotPeer = null
+        val now = System.currentTimeMillis()
+        val due = force || networkChanged || (hotspotSeenOnNetwork && now - lastHotspotScan > HOTSPOT_RESCAN_MS)
+        if (!due) return@withLock
+        lastHotspotScan = now
+        _searchingHotspot.value = true
+        try {
+            if (force) _status.value = "Ricerca di Paperclip sul telefono dell'hotspot…"
+            val port = HotspotFinder.findPaperclip(gateway, deviceId)
+            if (port == null) {
+                if (force) _status.value = "Nessun Paperclip sul telefono dell'hotspot: apri la sincronizzazione sul telefono"
+                return@withLock
+            }
+            hotspotSeenOnNetwork = true
+            // Which of the paired devices it is: a signed request is answered only by that one
+            val device = trusted.devices.value.firstOrNull { identifies(gateway, port, it) }
+            val peer = Peer(
+                serviceName = "hotspot:$gateway",
+                deviceId = device?.deviceId.orEmpty(),
+                name = device?.name ?: "Telefono dell'hotspot",
+                ip = gateway,
+                port = port,
+                viaScan = true
+            )
+            hotspotPeer = peer
+            _peers.update { list -> list.filterNot { it.viaScan } + peer }
+            _status.value = "Trovato ${peer.name} sull'hotspot"
+            onHotspotPeer(peer)
+        } finally {
+            _searchingHotspot.value = false
+        }
+    }
+
+    /** Whether [device] is the one answering on [ip]:[port]: it accepts its signature (404, not 403). */
+    private fun identifies(ip: String, port: Int, device: TrustedDeviceStore.Device): Boolean = runCatching {
+        val path = "/media/paperclip-probe"
+        exchange(ip, port, "GET $path", headers = Protocol.signedHeaders(device.secret, deviceId, "GET", path)) { head, _ -> head.status == 404 }
+    }.getOrDefault(false)
+
+    /** The hotspot's phone can't reach this PC: the PC syncs with it when found, and then regularly. */
+    private fun onHotspotPeer(peer: Peer) {
+        if (pairedWith(peer) == null) return
+        val last = _lastSync.value[peer.deviceId] ?: 0L
+        if (System.currentTimeMillis() - last >= HOTSPOT_SYNC_MS) scope.launch { syncNow(peer) }
+    }
+
+    // endregion
 
     /** A paired device just showed up: catch up. Only one of the two starts, or they'd sync twice. */
     private fun onPeerFound(peer: Peer) {
@@ -219,9 +308,16 @@ class DesktopSync(
 
     // region Sync
 
+    /**
+     * The pairing of [peer], if any. Version 1.0.1 saved a phone paired from the hotspot with an
+     * empty id: it stands for the hotspot's phone until a sync learns the id and repairs it.
+     */
+    private fun pairedWith(peer: Peer): TrustedDeviceStore.Device? =
+        trusted.byId(peer.deviceId) ?: trusted.byId("").takeIf { peer.viaScan }
+
     /** Syncs the whole archive with [peer]; false if it failed or [peer] is not paired. */
     suspend fun syncNow(peer: Peer): Boolean = withContext(Dispatchers.IO) {
-        val device = trusted.byId(peer.deviceId) ?: return@withContext false
+        var device = pairedWith(peer) ?: return@withContext false
         syncMutex.withLock {
             _syncing.value = true
             _status.value = "Sincronizzazione con ${peer.name}…"
@@ -230,6 +326,14 @@ class DesktopSync(
                     if (head.status == 403) throw IOException(NOT_PAIRED_MESSAGE)
                     if (!head.isOk) throw IOException(head.firstLine)
                     gson.fromJson(input.readBody(head.contentLength), SyncPayload::class.java)
+                }
+                // The payload says who answered: the id of a pairing saved without one
+                if (device.deviceId.isEmpty() && !remote.deviceId.isNullOrBlank()) {
+                    trusted.remove("")
+                    device = device.copy(deviceId = remote.deviceId)
+                    trusted.add(device)
+                    hotspotPeer = hotspotPeer?.takeIf { it.ip == peer.ip }?.copy(deviceId = remote.deviceId)
+                    _peers.update { list -> list.map { if (it.viaScan && it.ip == peer.ip) it.copy(deviceId = remote.deviceId) else it } }
                 }
                 _status.value = "Ricezione dei dati da ${peer.name}…"
                 mergePayload(remote, peer.ip, device.secret)
@@ -253,7 +357,7 @@ class DesktopSync(
 
     /** Syncs with every paired device in reach; returns the message to show. */
     suspend fun syncAll(): String {
-        val paired = _peers.value.filter { trusted.byId(it.deviceId) != null }
+        val paired = _peers.value.filter { pairedWith(it) != null }
         if (paired.isEmpty()) {
             return if (trusted.devices.value.isEmpty()) "Nessun dispositivo associato: associa il telefono da Dispositivi"
             else "Nessun dispositivo associato raggiungibile: apri Paperclip sul telefono, sulla stessa rete"
@@ -361,9 +465,16 @@ class DesktopSync(
                     if (!head.isOk) throw IOException(head.firstLine)
                     gson.fromJson(input.readBody(head.contentLength), PairingMessage::class.java)
                 }
-                if (response.deviceId != peer.deviceId) throw IOException("Risposta da un altro dispositivo")
+                // A phone found by scanning its hotspot: its id is learned from this answer
+                if (peer.deviceId.isNotEmpty() && response.deviceId != peer.deviceId) throw IOException("Risposta da un altro dispositivo")
+                if (peer.viaScan && peer.deviceId.isEmpty()) {
+                    val known = peer.copy(deviceId = response.deviceId, name = response.name)
+                    hotspotPeer = known
+                    _peers.update { list -> list.map { if (it == peer) known else it } }
+                }
                 val result = pairing.derive(response.publicKey, requesterKey = pairing.publicKey, responderKey = response.publicKey)
-                _pending.value = PendingPairing(peer.deviceId, response.name, result.code, result.secret, outgoing = true)
+                // The id the device gives itself: a phone found on the hotspot had none until now
+                _pending.value = PendingPairing(response.deviceId, response.name, result.code, result.secret, outgoing = true)
             } catch (e: Exception) {
                 _status.value = "Associazione non riuscita: ${e.message ?: e.javaClass.simpleName}"
             }
@@ -499,6 +610,10 @@ class DesktopSync(
         val MEDIA_TYPES = setOf(ItemType.PHOTO, ItemType.VIDEO, ItemType.AUDIO, ItemType.DRAWING, ItemType.PDF)
         const val CHANGE_DEBOUNCE_MS = 3_000L
         const val RECENT_SYNC_MS = 60_000L
+        /** A phone found on the hotspot is synced by the PC this often (it can't start a sync itself). */
+        const val HOTSPOT_SYNC_MS = 2 * 60_000L
+        /** How often the hotspot's phone is looked for again once it stopped answering. */
+        const val HOTSPOT_RESCAN_MS = 2 * 60_000L
         const val NOT_PAIRED_MESSAGE = "l'altro dispositivo non riconosce questo PC: associateli di nuovo"
 
         private val VIRTUAL = listOf("virtual", "vethernet", "hyper-v", "vmware", "vbox", "wsl", "bluetooth", "loopback", "tap", "tun", "vpn")

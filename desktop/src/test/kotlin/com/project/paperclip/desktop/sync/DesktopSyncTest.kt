@@ -122,6 +122,40 @@ class DesktopSyncTest {
         assertNull(a.db.archiveDao().getAllItems().firstOrNull { it.title == "Spesa" })
     }
 
+    /** A phone found by scanning the hotspot has no id: pairing learns it, and sync works. */
+    @Test
+    fun pairsAndSyncsWithADeviceFoundWithoutItsId() = runBlocking {
+        a.sync.start()
+        b.sync.start()
+        val scanned = b.peer.copy(serviceName = "hotspot:127.0.0.1", deviceId = "", name = "Telefono dell'hotspot", viaScan = true)
+        a.sync.requestPairing(scanned)
+        waitFor("codes") { a.sync.pendingPairing.value != null && b.sync.pendingPairing.value != null }
+        assertEquals(b.sync.identity.deviceId, a.sync.pendingPairing.value!!.deviceId)
+        a.sync.confirmPairing()
+        b.sync.confirmPairing()
+        assertNotNull(a.sync.trusted.byId(b.sync.identity.deviceId))
+        b.repository.saveItemWithTags(ArchiveItem(title = "Dal telefono", itemType = ItemType.NOTE, createdAt = 5000, updatedAt = 5000), emptyList())
+        assertTrue(a.sync.syncNow(scanned.copy(deviceId = b.sync.identity.deviceId)))
+        assertTrue(a.db.archiveDao().getAllItems().any { it.title == "Dal telefono" })
+    }
+
+    /** A pairing saved with an empty id (version 1.0.1) still syncs, and gets its id back. */
+    @Test
+    fun repairsAPairingSavedWithoutId() = runBlocking {
+        a.sync.start()
+        b.sync.start()
+        pair()
+        val saved = a.sync.trusted.byId(b.sync.identity.deviceId)!!
+        a.sync.trusted.remove(saved.deviceId)
+        a.sync.trusted.add(saved.copy(deviceId = ""))
+        b.repository.saveItemWithTags(ArchiveItem(title = "Riparato", itemType = ItemType.NOTE, createdAt = 6000, updatedAt = 6000), emptyList())
+        val scanned = b.peer.copy(serviceName = "hotspot:127.0.0.1", deviceId = b.sync.identity.deviceId, viaScan = true)
+        assertTrue(a.sync.syncNow(scanned))
+        assertNotNull(a.sync.trusted.byId(b.sync.identity.deviceId))
+        assertNull(a.sync.trusted.byId(""))
+        assertTrue(a.db.archiveDao().getAllItems().any { it.title == "Riparato" })
+    }
+
     @Test
     fun pairingCodeMatchesThePhonesFormula() {
         // Same derivation on both sides, as the phone's TrustedDevices.Pairing
