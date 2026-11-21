@@ -7,7 +7,11 @@ import com.project.paperclip.desktop.export.DesktopExporter
 import com.project.paperclip.desktop.sharing.DesktopSharePackage
 import com.project.paperclip.desktop.sync.DeletedItem
 import com.project.paperclip.desktop.sync.DesktopSync
+import com.project.paperclip.data.model.ArchiveItem
+import com.project.paperclip.desktop.reminder.DesktopReminders
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
@@ -33,13 +37,28 @@ class AppServices {
     val sharePackage = DesktopSharePackage(database, mediaDir)
     val exporter = DesktopExporter(database)
 
+    /** What the notification area, notifications and other launches ask of the window. */
+    val requests = MutableSharedFlow<UiRequest>(extraBufferCapacity = 32)
+
+    val reminders = DesktopReminders(database, repository, scope) { requests.tryEmit(UiRequest.Reminder(it)) }
+
     /** Starts what works in the background. */
     fun start() {
         runCatching { sync.start() }
         autoBackup.start()
+        reminders.start()
     }
 
     fun stop() {
         sync.stop()
     }
+}
+
+/** Requests to the window from outside it. */
+sealed interface UiRequest {
+    data class OpenFiles(val files: List<File>) : UiRequest
+    data class OpenItem(val itemId: Long) : UiRequest
+    data object NewNote : UiRequest
+    /** A reminder came due: notified, and shown in the window when it is open. */
+    data class Reminder(val item: ArchiveItem) : UiRequest
 }

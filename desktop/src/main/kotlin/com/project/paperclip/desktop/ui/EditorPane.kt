@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -103,6 +104,7 @@ fun EditorPane(
     }
     val tagIds = remember(itemId) { mutableStateListOf<Long>() }
     var pinned by remember(itemId) { mutableStateOf(false) }
+    var private by remember(itemId) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var duplicate by remember { mutableStateOf<ArchiveItem?>(null) }
     val titleFocus = remember { FocusRequester() }
@@ -125,6 +127,7 @@ fun EditorPane(
         tagIds.clear()
         tagIds += details.tags.map { it.id }
         pinned = item.isPinned
+        private = item.isPrivate
         loaded = true
     }
 
@@ -175,6 +178,7 @@ fun EditorPane(
             checklistJson = if (type == ItemType.CHECKLIST) DesktopRepository.checklistToJson(entries) else base?.checklistJson,
             folderId = folderId,
             isPinned = pinned,
+            isPrivate = private,
             updatedAt = now,
         )
         val id = repository.saveItemWithTags(item, tagIds.toList())
@@ -269,6 +273,20 @@ fun EditorPane(
                 Spacer(Modifier.width(12.dp))
                 Text("Fissato in cima", modifier = Modifier.weight(1f))
                 Switch(checked = pinned, onCheckedChange = { pinned = it })
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Lock, contentDescription = null)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Privato")
+                    Text(
+                        "Nascosto finché non sblocchi con Windows Hello (sul telefono, con il blocco schermo)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(checked = private, onCheckedChange = { private = it })
             }
         }
     }

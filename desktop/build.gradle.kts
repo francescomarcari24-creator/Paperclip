@@ -97,6 +97,7 @@ val testClassNames = listOf(
     "com.project.paperclip.desktop.reader.ArticleLayoutTest",
     "com.project.paperclip.desktop.reader.PdfFileTest",
     "com.project.paperclip.desktop.FileFormatsTest",
+    "com.project.paperclip.desktop.reminder.DesktopRemindersTest",
 )
 
 /**
@@ -137,6 +138,8 @@ compose.desktop {
             )
             vendor = "Paperclip"
             windows {
+                // The phone's launcher icon (ui/AppIcon), written by IconExportTest
+                iconFile.set(project.file("packaging/paperclip.ico"))
                 menuGroup = "Paperclip"
                 menu = true
                 shortcut = true

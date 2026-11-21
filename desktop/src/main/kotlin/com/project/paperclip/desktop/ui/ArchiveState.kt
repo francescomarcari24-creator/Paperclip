@@ -8,6 +8,7 @@ import com.project.paperclip.data.model.Tag
 import com.project.paperclip.desktop.DesktopSettings
 import com.project.paperclip.desktop.SortOrder
 import com.project.paperclip.desktop.data.DesktopRepository
+import com.project.paperclip.desktop.security.PrivateItems
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -96,7 +97,8 @@ class ArchiveState(val repository: DesktopRepository, val scope: CoroutineScope)
     }.distinctUntilChanged()
 
     val items: StateFlow<List<ArchiveItemWithDetails>> = filter
-        .flatMapLatest { f ->
+        .combine(PrivateItems.unlocked) { f, unlocked -> f to unlocked }
+        .flatMapLatest { (f, unlocked) ->
             val source = when (f.section) {
                 Section.Archive -> repository.archivedItems().map { list -> list.filter { it.matches(f) } }
                 Section.Trash -> repository.trashedItems().map { list -> list.filter { it.matches(f) } }
@@ -109,7 +111,7 @@ class ArchiveState(val repository: DesktopRepository, val scope: CoroutineScope)
                         Section.Pinned -> item.isPinned
                         Section.Unread -> item.isUnread
                         else -> true
-                    } && !(item.isPrivate && f.narrows)
+                    } && !(item.isPrivate && f.narrows && !unlocked)
                 }
             }
         }

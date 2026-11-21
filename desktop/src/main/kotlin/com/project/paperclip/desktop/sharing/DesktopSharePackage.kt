@@ -11,6 +11,7 @@ import com.project.paperclip.data.model.ItemType
 import com.project.paperclip.data.model.Tag
 import com.project.paperclip.desktop.backup.BackupArchive
 import com.project.paperclip.desktop.data.DesktopDatabase
+import com.project.paperclip.desktop.security.PrivateItems
 import com.project.paperclip.desktop.sync.DesktopMerger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -46,11 +47,11 @@ class DesktopSharePackage(private val database: DesktopDatabase, private val med
 
     enum class Kind { SHARE, BACKUP, OTHER }
 
-    /** Some items, without their folders (phone: `ShareSelection.ofItems`). Private items never leave the PC. */
+    /** Some items, without their folders (phone: `ShareSelection.ofItems`). Private ones only while revealed. */
     suspend fun ofItems(itemIds: Collection<Long>): DesktopMerger.Rows {
         val wanted = itemIds.toSet()
         val items = database.archiveDao().getAllItems()
-            .filter { it.id in wanted && it.deletedAt == null && !it.isPrivate }
+            .filter { it.id in wanted && it.deletedAt == null && (!it.isPrivate || PrivateItems.unlocked.value) }
             .map { it.copy(folderId = null) }
         return withTagsAndContent(items, emptyList())
     }

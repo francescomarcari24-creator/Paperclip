@@ -9,6 +9,7 @@ import com.project.paperclip.data.model.PdfHighlight
 import com.project.paperclip.data.model.Tag
 import com.project.paperclip.desktop.data.DesktopDatabase
 import com.project.paperclip.desktop.reader.Article
+import com.project.paperclip.desktop.security.PrivateItems
 import com.project.paperclip.desktop.ui.MediaFiles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -39,9 +40,10 @@ class DesktopExporter(private val database: DesktopDatabase) {
     )
 
     private suspend fun snapshot(): Snapshot {
-        // Private items never leave the PC: it has no lock screen to reveal them
+        // Private items only while revealed with Windows Hello, as on the phone
+        val includePrivate = PrivateItems.unlocked.value
         val all = database.archiveDao().getAllItems().filter { it.deletedAt == null }
-        val items = all.filter { !it.isPrivate }
+        val items = all.filter { includePrivate || !it.isPrivate }
         val tags = database.tagDao().getAllTags().associateBy { it.id }
         val tagsByItem = database.archiveDao().getAllCrossRefs()
             .groupBy({ it.itemId }, { tags[it.tagId] })

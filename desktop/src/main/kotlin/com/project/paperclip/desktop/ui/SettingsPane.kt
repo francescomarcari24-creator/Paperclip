@@ -43,6 +43,10 @@ import androidx.compose.ui.unit.dp
 import com.project.paperclip.desktop.AppServices
 import com.project.paperclip.desktop.backup.AutoBackup
 import com.project.paperclip.desktop.backup.BackupPassword
+import com.project.paperclip.desktop.WindowBehavior
+import com.project.paperclip.desktop.WindowsStartup
+import com.project.paperclip.desktop.security.PrivateItems
+import com.project.paperclip.desktop.security.WindowsHello
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -70,6 +74,7 @@ fun SettingsPane(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             extraSections()
+            WindowsSection(services, onMessage)
             BackupSection(services, actions, onMessage)
             ExportSection(actions)
         }
@@ -102,6 +107,56 @@ fun SwitchRow(label: String, detail: String? = null, checked: Boolean, onChange:
         }
         Spacer(Modifier.width(12.dp))
         Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun WindowsSection(services: AppServices, onMessage: (String) -> Unit) {
+    var closeToTray by remember { mutableStateOf(WindowBehavior.closeToTray) }
+    var startup by remember { mutableStateOf(WindowsStartup.isEnabled()) }
+    var reminders by remember { mutableStateOf(services.reminders.enabled) }
+    val unlocked by PrivateItems.unlocked.collectAsState()
+    val scope = rememberCoroutineScope()
+    val installed = WindowsStartup.executable != null
+
+    SettingsCard("Windows") {
+        SwitchRow(
+            "Chiudendo, resta nell'area di notifica",
+            "Paperclip continua a sincronizzarsi, a fare i backup e a ricordarti i promemoria. Per chiuderlo davvero: Esci, dal menu File o dall'icona.",
+            checked = closeToTray,
+            onChange = { closeToTray = it; WindowBehavior.closeToTray = it }
+        )
+        SwitchRow(
+            "Avvia con Windows",
+            if (installed) "All'accesso parte nell'area di notifica, senza finestra" else "Disponibile nell'app installata",
+            checked = startup,
+            onChange = { enabled ->
+                if (WindowsStartup.setEnabled(enabled)) startup = enabled else onMessage("Impostazione non riuscita")
+            }
+        )
+        SwitchRow(
+            "Promemoria come notifiche",
+            "I promemoria degli elementi, impostati qui o sul telefono, arrivano anche come notifiche di Windows",
+            checked = reminders,
+            onChange = { reminders = it; services.reminders.enabled = it }
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.weight(1f)) {
+                Text("Elementi privati", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    if (unlocked) "Visibili fino a quando chiudi o riduci la finestra" else "Nascosti: si sbloccano con Windows Hello",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (unlocked) TextButton(onClick = { PrivateItems.lock() }) { Text("Nascondi") }
+            else TextButton(onClick = {
+                scope.launch {
+                    if (PrivateItems.unlock() != WindowsHello.Result.VERIFIED) onMessage("Elementi privati non sbloccati")
+                }
+            }) { Text("Sblocca") }
+        }
     }
 }
 

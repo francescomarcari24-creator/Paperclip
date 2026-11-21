@@ -33,6 +33,13 @@ import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RestoreFromTrash
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.NotificationAdd
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material3.Surface
+import com.project.paperclip.desktop.reminder.ReminderTimes
+import com.project.paperclip.desktop.security.PrivateItems
+import com.project.paperclip.desktop.security.WindowsHello
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material3.AlertDialog
@@ -89,6 +96,8 @@ fun DetailPane(
     val tree by state.folderTree.collectAsState()
     val scope = rememberCoroutineScope()
     var confirmDelete by remember(itemId) { mutableStateOf(false) }
+    var reminderOpen by remember(itemId) { mutableStateOf(false) }
+    val unlocked by PrivateItems.unlocked.collectAsState()
 
     val current: ArchiveItemWithDetails = details ?: run {
         Box(modifier.fillMaxSize())
@@ -113,8 +122,13 @@ fun DetailPane(
                     onMessage("Elemento ripristinato")
                 }
                 Action("Elimina definitivamente", Icons.Outlined.DeleteForever) { confirmDelete = true }
-            } else if (!item.isPrivate) {
+            } else if (!item.isPrivate || unlocked) {
                 Action("Modifica (Ctrl+E)", Icons.Outlined.Edit) { state.edit(item.id, item.itemType) }
+                Action(
+                    item.reminderMinutes?.let { "Promemoria: " + ReminderTimes.describe(it, item.reminderDays) } ?: "Promemoria",
+                    if (item.reminderMinutes != null) Icons.Outlined.NotificationsActive else Icons.Outlined.NotificationAdd,
+                    active = item.reminderMinutes != null
+                ) { reminderOpen = true }
                 Action(if (item.isPinned) "Togli dai fissati" else "Fissa", Icons.Outlined.PushPin, active = item.isPinned) {
                     act { setPinned(item, !item.isPinned) }
                 }
@@ -140,7 +154,7 @@ fun DetailPane(
         }
         HorizontalDivider()
 
-        if (item.isPrivate) {
+        if (item.isPrivate && !unlocked) {
             Column(
                 Modifier.fillMaxSize().padding(32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -150,11 +164,35 @@ fun DetailPane(
                 Spacer(Modifier.height(12.dp))
                 Text("Elemento privato", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "Gli elementi privati si aprono solo sul telefono, dopo il blocco schermo.",
+                    "Si apre dopo la verifica con Windows Hello (volto, impronta o PIN di Windows).",
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Spacer(Modifier.height(16.dp))
+                FilledTonalButton(onClick = {
+                    scope.launch {
+                        when (PrivateItems.unlock()) {
+                            WindowsHello.Result.VERIFIED -> {}
+                            WindowsHello.Result.CANCELED -> onMessage("Verifica annullata")
+                            WindowsHello.Result.NOT_AVAILABLE -> onMessage("Windows Hello non è configurato: impostalo in Impostazioni di Windows → Account → Opzioni di accesso")
+                            WindowsHello.Result.FAILED -> onMessage("Verifica non riuscita")
+                        }
+                    }
+                }) {
+                    Icon(Icons.Outlined.LockOpen, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Sblocca con Windows Hello")
+                }
             }
             return@Column
+        }
+        item.reminderMinutes?.let { minutes ->
+            Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    "Promemoria: " + ReminderTimes.describe(minutes, item.reminderDays),
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp).clickable { reminderOpen = true }
+                )
+            }
         }
 
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
@@ -277,6 +315,26 @@ fun DetailPane(
                 SelectionContainer { Text(text, style = MaterialTheme.typography.bodyMedium) }
             }
         }
+    }
+
+    if (reminderOpen) {
+        ReminderDialog(
+            initialMinutes = item.reminderMinutes,
+            initialDays = item.reminderDays,
+            onConfirm = { minutes, days ->
+                reminderOpen = false
+                act { update(item.copy(reminderMinutes = minutes, reminderDays = days)) }
+                onMessage("Promemoria: " + ReminderTimes.describe(minutes, days))
+            },
+            onRemove = item.reminderMinutes?.let {
+                {
+                    reminderOpen = false
+                    act { update(item.copy(reminderMinutes = null, reminderDays = 0)) }
+                    onMessage("Promemoria rimosso")
+                }
+            },
+            onDismiss = { reminderOpen = false }
+        )
     }
 
     if (confirmDelete) {

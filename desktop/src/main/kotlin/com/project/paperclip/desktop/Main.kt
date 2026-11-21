@@ -38,6 +38,7 @@ import androidx.compose.ui.window.rememberWindowState
 import com.project.paperclip.data.model.Folder
 import com.project.paperclip.data.model.ItemType
 import com.project.paperclip.desktop.backup.BackupPassword
+import com.project.paperclip.desktop.security.PrivateItems
 import com.project.paperclip.desktop.sharing.DesktopSharePackage
 import com.project.paperclip.desktop.ui.ArchiveState
 import com.project.paperclip.desktop.ui.ConfirmDialog
@@ -61,6 +62,14 @@ import java.awt.dnd.DropTargetAdapter
 import java.awt.dnd.DropTargetDropEvent
 import java.io.File
 import javax.swing.UIManager
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.window.Notification
+import androidx.compose.ui.window.Tray
+import androidx.compose.ui.window.rememberTrayState
+import com.project.paperclip.data.model.ArchiveItem
+import com.project.paperclip.desktop.reminder.ReminderTimes
+import com.project.paperclip.desktop.ui.AppIcon
 
 fun main(args: Array<String>) {
     // Opened again (a .paperclip file, the Start menu): the running Paperclip takes it
@@ -68,21 +77,94 @@ fun main(args: Array<String>) {
     // Folder pickers (Swing) look like Windows' own dialogs
     runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
     val services = AppServices()
-    services.start()
     SingleInstance.openAtStart(args)
+    // Started with Windows: straight into the notification area
+    val startHidden = WindowsStartup.MINIMIZED in args
     application {
-        val state = rememberWindowState(size = DpSize(1400.dp, 900.dp))
+        var visible by remember { mutableStateOf(!startHidden) }
+        val windowState = rememberWindowState(size = DpSize(1400.dp, 900.dp))
+        val trayState = rememberTrayState()
+        val icon = rememberVectorPainter(AppIcon.vector)
+        // The item of the last notification: clicking the notification opens it
+        var notifiedItem by remember { mutableStateOf<Long?>(null) }
+
+        fun show() {
+            visible = true
+            windowState.isMinimized = false
+        }
+
+        fun quit() {
+            services.stop()
+            exitApplication()
+        }
+
+        LaunchedEffect(Unit) {
+            // Started once the window listens, so nothing it reports is lost
+            services.start()
+            launch {
+                SingleInstance.opened.collect { files ->
+                    show()
+                    if (files.isNotEmpty()) services.requests.emit(UiRequest.OpenFiles(files))
+                }
+            }
+            services.requests.collect { request ->
+                if (request is UiRequest.Reminder) {
+                    val item = request.item
+                    notifiedItem = item.id
+                    trayState.sendNotification(
+                        Notification(
+                            "Promemoria",
+                            if (item.isPrivate) "Elemento privato" else item.title.ifBlank { "Elemento" },
+                            Notification.Type.Info
+                        )
+                    )
+                }
+            }
+        }
+        // Private items are hidden again when the window goes away
+        LaunchedEffect(visible, windowState.isMinimized) {
+            if (!visible || windowState.isMinimized) PrivateItems.lock()
+        }
+
+        Tray(
+            icon = icon,
+            state = trayState,
+            tooltip = "Paperclip",
+            // Double click on the icon, or click on a notification
+            onAction = {
+                show()
+                notifiedItem?.let { services.requests.tryEmit(UiRequest.OpenItem(it)) }
+                notifiedItem = null
+            },
+            menu = {
+                Item("Apri Paperclip", onClick = ::show)
+                Item("Nuova nota", onClick = { show(); services.requests.tryEmit(UiRequest.NewNote) })
+                Item("Sincronizza ora", onClick = { services.scope.launch { trayState.sendNotification(Notification("Paperclip", services.sync.syncAll())) } })
+                Separator()
+                Item("Esci da Paperclip", onClick = ::quit)
+            }
+        )
+
         Window(
-            onCloseRequest = { services.stop(); exitApplication() },
+            onCloseRequest = { if (WindowBehavior.closeToTray) visible = false else quit() },
+            visible = visible,
             title = "Paperclip",
-            state = state,
+            icon = icon,
+            state = windowState,
             onPreviewKeyEvent = { WindowKeys.handle(it) }
         ) {
             PaperclipTheme {
-                Surface(Modifier.fillMaxSize()) { App(window, services) }
+                Surface(Modifier.fillMaxSize()) { App(window, services, onQuit = ::quit) }
             }
         }
     }
+}
+
+/** What closing the window does: Paperclip keeps running in the notification area unless turned off. */
+object WindowBehavior {
+    var closeToTray: Boolean
+        get() = DesktopSettings.get("closeToTray") != "false"
+        set(value) = DesktopSettings.set("closeToTray", value.toString())
 }
 
 /** Keyboard shortcuts of the window, set by [App] once its state exists. */
@@ -95,7 +177,7 @@ private object WindowKeys {
 private data class PendingPackage(val file: File, val summary: DesktopSharePackage.Summary)
 
 @Composable
-private fun FrameWindowScope.App(window: ComposeWindow, services: AppServices) {
+private fun FrameWindowScope.App(window: ComposeWindow, services: AppServices, onQuit: () -> Unit) {
     val scope = rememberCoroutineScope()
     val sync = services.sync
     val repository = services.repository
@@ -170,12 +252,16 @@ private fun FrameWindowScope.App(window: ComposeWindow, services: AppServices) {
         }
     }
 
-    // Files opened from Explorer, or passed by a second launch
+    // Requests from the notification area, notifications and other launches
+    var dueReminder by remember { mutableStateOf<ArchiveItem?>(null) }
     LaunchedEffect(Unit) {
-        SingleInstance.opened.collect { files ->
-            window.isVisible = true
-            window.toFront()
-            importFiles(files)
+        services.requests.collect { request ->
+            when (request) {
+                is UiRequest.OpenFiles -> { window.toFront(); importFiles(request.files) }
+                is UiRequest.OpenItem -> { window.toFront(); state.open(request.itemId) }
+                UiRequest.NewNote -> { window.toFront(); state.create(ItemType.NOTE) }
+                is UiRequest.Reminder -> if (window.isVisible) dueReminder = request.item
+            }
         }
     }
 
@@ -205,7 +291,7 @@ private fun FrameWindowScope.App(window: ComposeWindow, services: AppServices) {
                 (pane as? Pane.Detail)?.let { detail ->
                     scope.launch {
                         val item = repository.item(detail.itemId).firstOrNull()?.item
-                        if (item != null && !item.isPrivate && item.deletedAt == null) state.edit(item.id, item.itemType)
+                        if (item != null && (!item.isPrivate || PrivateItems.unlocked.value) && item.deletedAt == null) state.edit(item.id, item.itemType)
                     }
                 }
                 true
@@ -243,7 +329,7 @@ private fun FrameWindowScope.App(window: ComposeWindow, services: AppServices) {
             Item("Impostazioni", shortcut = KeyShortcut(Key.Comma, ctrl = true)) { state.pane.value = Pane.Settings }
             Item("Apri la cartella dei dati") { scope.launch { MediaFiles.openWithSystem(DesktopStorage.dataDir) } }
             Separator()
-            Item("Esci") { services.stop(); kotlin.system.exitProcess(0) }
+            Item("Esci da Paperclip", onClick = onQuit)
         }
         Menu("Vista") {
             Item("Tutti") { state.select(Section.All) }
@@ -276,6 +362,23 @@ private fun FrameWindowScope.App(window: ComposeWindow, services: AppServices) {
             settings = { SettingsPane(services, actions, onClose = { state.closePane() }, onMessage = ::message) },
         )
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+    }
+
+    dueReminder?.let { item ->
+        AlertDialog(
+            onDismissRequest = { dueReminder = null },
+            title = { Text("Promemoria") },
+            text = { Text(if (item.isPrivate && !PrivateItems.unlocked.value) "Elemento privato" else item.title.ifBlank { "Elemento" }) },
+            confirmButton = { TextButton(onClick = { dueReminder = null; state.open(item.id) }) { Text("Apri") } },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { dueReminder = null; services.reminders.snooze(item); message("Te lo ricordo tra ${ReminderTimes.SNOOZE_MINUTES} minuti") }) {
+                        Text("Tra ${ReminderTimes.SNOOZE_MINUTES} min")
+                    }
+                    TextButton(onClick = { dueReminder = null }) { Text("Fatto") }
+                }
+            }
+        )
     }
 
     pendingPairing?.let { pending ->

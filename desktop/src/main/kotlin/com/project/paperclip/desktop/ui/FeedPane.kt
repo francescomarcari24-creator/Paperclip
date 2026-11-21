@@ -57,6 +57,7 @@ import com.project.paperclip.data.model.FolderTree
 import com.project.paperclip.data.model.ItemType
 import com.project.paperclip.desktop.DesktopSettings
 import com.project.paperclip.desktop.SortOrder
+import com.project.paperclip.desktop.security.PrivateItems
 import com.project.paperclip.desktop.data.DesktopRepository
 import com.project.paperclip.util.LinkUrls
 import com.project.paperclip.util.RichText
@@ -203,8 +204,9 @@ fun ItemCard(details: ArchiveItemWithDetails, tree: FolderTree, selected: Boolea
         border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
     ) {
-        // Private items show nothing of themselves: they are unlocked on the phone
-        if (item.isPrivate) {
+        // Locked private items show nothing of themselves (Windows Hello unlocks them)
+        val unlocked by PrivateItems.unlocked.collectAsState()
+        if (item.isPrivate && !unlocked) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.width(8.dp))
