@@ -139,6 +139,8 @@ dependencies {
     // Answers the Wear OS app (module :wear)
     implementation(libs.play.services.wearable)
     implementation(libs.play.services.nearby)
+    // mDNS on this phone's own hotspot, which NSD leaves out (HotspotMdns)
+    implementation(libs.jmdns)
 
     // Writes highlight annotations into exported PDFs
     implementation(libs.pdfbox.android)

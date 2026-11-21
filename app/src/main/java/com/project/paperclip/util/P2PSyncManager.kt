@@ -27,6 +27,7 @@ import com.project.paperclip.sharing.TrustedDevices
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -279,6 +280,12 @@ class P2PSyncManager private constructor(
                     registerNsdService(localPort)
                     startNsdDiscovery()
                 }
+                launch {
+                    while (session === current) {
+                        runCatching { refreshHotspotMdns() }
+                        delay(HOTSPOT_CHECK_MS)
+                    }
+                }
                 while (session === current) {
                     val client = socket.accept()
                     launch { handleClient(client) }
@@ -318,6 +325,7 @@ class P2PSyncManager private constructor(
         runCatching { registrationListener?.let { nsdManager.unregisterService(it) } }
         runCatching { discoveryListener?.let { nsdManager.stopServiceDiscovery(it) } }
         runCatching { serverSocket?.close() }
+        scope.launch { hotspotMdns.stop() }
         runCatching { if (multicastLock.isHeld) multicastLock.release() }
         registrationListener = null
         discoveryListener = null
@@ -490,35 +498,63 @@ class P2PSyncManager private constructor(
             override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
                 @Suppress("DEPRECATION")
                 val ip = serviceInfo.host?.hostAddress
-                // Also skips this device's own registrations left by an older app version
-                if (ip != null && ip != _localIpAddress.value) {
-                    val id = serviceInfo.serviceName.removePrefix(SERVICE_PREFIX)
-                    val peer = PeerDevice(
-                        id = serviceInfo.serviceName,
-                        deviceId = id,
-                        // Its name; from an older version, the one given at pairing, or the bare id
-                        name = serviceInfo.attributes[ATTRIBUTE_NAME]?.toString(Charsets.UTF_8)?.takeIf { it.isNotBlank() }
-                            ?: trustedDevices.byId(id)?.name
-                            ?: id,
-                        route = PeerRoute.Lan(ip, serviceInfo.port)
+                if (ip != null) {
+                    onLanPeerResolved(
+                        serviceInfo.serviceName, ip, serviceInfo.port,
+                        serviceInfo.attributes[ATTRIBUTE_NAME]?.toString(Charsets.UTF_8)
                     )
-                    lanPeers.update { peers ->
-                        peers.filterNot { it.id == peer.id } + peer
-                    }
-                    // Saved under an older name (the model, before names were announced, or renamed since)
-                    if (peer.name != id) {
-                        trustedDevices.byId(id)?.takeIf { it.name != peer.name }?.let { trustedDevices.add(it.copy(name = peer.name)) }
-                        sharedFolders.renamePartner(id, peer.name)
-                    }
-                    // Someone a folder is shared with: their screen is open too, sync it now
-                    if (peer.deviceId in sharedFolders.partnerIds() && synchronized(autoSynced) { autoSynced.add(peer.deviceId) }) {
-                        syncSharedFolders(peer)
-                    }
-                    if (trustedDevices.byId(peer.deviceId) != null) onTrustedPeerFound?.invoke(peer)
                 }
                 done()
             }
         })
+    }
+
+    /**
+     * A device found on the local network, by NSD or on this phone's hotspot ([HotspotMdns]):
+     * listed, renamed where it was saved under another name, and synced when it should be.
+     */
+    private fun onLanPeerResolved(serviceName: String, ip: String, port: Int, announcedName: String?) {
+        // Also skips this device's own registrations left by an older app version
+        if (ip == _localIpAddress.value || ip == hotspotMdns.address || serviceName.contains(deviceId)) return
+        val id = serviceName.removePrefix(SERVICE_PREFIX)
+        val peer = PeerDevice(
+            id = serviceName,
+            deviceId = id,
+            // Its name; from an older version, the one given at pairing, or the bare id
+            name = announcedName?.takeIf { it.isNotBlank() }
+                ?: trustedDevices.byId(id)?.name
+                ?: id,
+            route = PeerRoute.Lan(ip, port)
+        )
+        lanPeers.update { peers ->
+            peers.filterNot { it.id == peer.id } + peer
+        }
+        // Saved under an older name (the model, before names were announced, or renamed since)
+        if (peer.name != id) {
+            trustedDevices.byId(id)?.takeIf { it.name != peer.name }?.let { trustedDevices.add(it.copy(name = peer.name)) }
+            sharedFolders.renamePartner(id, peer.name)
+        }
+        // Someone a folder is shared with: their screen is open too, sync it now
+        if (peer.deviceId in sharedFolders.partnerIds() && synchronized(autoSynced) { autoSynced.add(peer.deviceId) }) {
+            syncSharedFolders(peer)
+        }
+        if (trustedDevices.byId(peer.deviceId) != null) onTrustedPeerFound?.invoke(peer)
+    }
+
+    /** NSD leaves out this phone's own hotspot: mDNS runs there too while P2P runs (see [HotspotMdns]). */
+    private val hotspotMdns = HotspotMdns(
+        onResolved = { serviceName, ip, port, name -> onLanPeerResolved(serviceName, ip, port, name) },
+        onLost = { serviceName -> lanPeers.update { peers -> peers.filterNot { it.id == serviceName } } }
+    )
+
+    /** Starts [hotspotMdns] when the hotspot is on, stops it when off. Blocking. */
+    private fun refreshHotspotMdns() {
+        val hotspot = HotspotMdns.hotspotAddress()
+        if (session == null || hotspot == null) {
+            hotspotMdns.stop()
+            return
+        }
+        hotspotMdns.start(hotspot, SERVICE_PREFIX + deviceId, localPort, deviceName.take(MAX_NAME_LENGTH), deviceId)
     }
 
     // endregion
@@ -1040,6 +1076,8 @@ class P2PSyncManager private constructor(
         const val HEADER_SHARE = "x-paperclip-share"
         /** Allowed clock difference between the two phones, and replay window of a signed request. */
         const val SIGNATURE_MAX_AGE_MS = 10 * 60 * 1000L
+        /** How often P2P checks whether this phone's hotspot was turned on or off. */
+        const val HOTSPOT_CHECK_MS = 15_000L
 
         /**
          * Random suffix generated once per installation. Kept in noBackupFilesDir: restored onto
