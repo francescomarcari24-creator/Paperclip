@@ -39,6 +39,7 @@ fun MainLayout(
     onShareItem: (ArchiveItem) -> Unit = {},
     onShareFolder: (Folder) -> Unit = {},
     settings: @Composable () -> Unit = {},
+    onOpenHighlights: (ArchiveItem) -> Unit = { state.open(it.id) },
 ) {
     val pane by state.pane.collectAsState()
     val syncing by (sync?.syncing ?: kotlinx.coroutines.flow.MutableStateFlow(false)).collectAsState()
@@ -52,6 +53,7 @@ fun MainLayout(
             onDevices = onDevices,
             onShareFolder = onShareFolder,
             onSettings = { state.pane.value = Pane.Settings },
+            onHighlights = { state.pane.value = Pane.Highlights },
             modifier = Modifier.width(250.dp)
         )
         VerticalDivider()
@@ -73,6 +75,11 @@ fun MainLayout(
                     is Pane.Reader -> ReaderPane(state, p.itemId, onMessage = onMessage)
                     is Pane.Pdf -> PdfPane(state, p.itemId, onMessage = onMessage)
                     Pane.Settings -> settings()
+                    Pane.Highlights -> HighlightsPane(
+                        state,
+                        onOpen = { item -> onOpenHighlights(item) },
+                        onClose = { state.closePane() }
+                    )
                     Pane.Empty -> {}
                 }
             }

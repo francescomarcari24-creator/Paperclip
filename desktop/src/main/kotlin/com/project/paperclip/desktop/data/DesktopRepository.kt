@@ -44,6 +44,12 @@ class DesktopRepository(
 
     fun content(itemId: Long): Flow<ItemContent?> = contentDao.getFlow(itemId)
 
+    /** Items outside the trash, archived ones included (Riscopri picks among them). */
+    fun activeItems(): Flow<List<ArchiveItem>> = archiveDao.getActiveItemsFlow()
+
+    /** Links and PDFs with highlights, newest change first ("Evidenziazioni"). */
+    fun highlightedItems(): Flow<List<ArchiveItem>> = archiveDao.getHighlightedItemsFlow()
+
     fun folders(): Flow<List<Folder>> = folderDao.getAllFoldersFlow()
 
     fun tags(): Flow<List<Tag>> = tagDao.getAllTagsFlow()

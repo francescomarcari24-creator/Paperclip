@@ -1,6 +1,8 @@
 package com.project.paperclip.desktop.ui
 
+import com.project.paperclip.data.model.ArchiveItem
 import com.project.paperclip.data.model.ArchiveItemWithDetails
+import com.project.paperclip.desktop.resurface.Resurface
 import com.project.paperclip.data.model.Folder
 import com.project.paperclip.data.model.FolderTree
 import com.project.paperclip.data.model.ItemType
@@ -47,6 +49,8 @@ sealed interface Pane {
     data class Pdf(val itemId: Long) : Pane
     /** "Impostazioni". */
     data object Settings : Pane
+    /** "Evidenziazioni": every highlight. */
+    data object Highlights : Pane
 }
 
 /**
@@ -120,6 +124,14 @@ class ArchiveState(val repository: DesktopRepository, val scope: CoroutineScope)
             else list.sortedWith(compareByDescending<ArchiveItemWithDetails> { it.item.isPinned }.then(order.comparator()))
         }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    /** Today's "Riscopri" picks, shown above the plain feed (phone: `MainViewModel` with `ResurfacePreferences`). */
+    val resurfaced: StateFlow<List<ArchiveItem>> = combine(Resurface.settings, Resurface.day, repository.activeItems()) { settings, _, all ->
+        if (!settings.enabled) return@combine emptyList()
+        Resurface.ensureToday(all)
+        val byId = all.associateBy { it.id }
+        Resurface.day.value.visibleIds.mapNotNull { byId[it] }.filter { !it.isPrivate && it.deletedAt == null }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     /** Archive and trash have no SQL filter: their search, tags and type are applied here. */
     private fun ArchiveItemWithDetails.matches(f: Filter): Boolean {

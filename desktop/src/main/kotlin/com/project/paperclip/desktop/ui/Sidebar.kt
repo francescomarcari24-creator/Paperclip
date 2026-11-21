@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.BorderColor
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Folder
@@ -64,6 +65,7 @@ fun Sidebar(
     onDevices: () -> Unit,
     onShareFolder: (Folder) -> Unit = {},
     onSettings: () -> Unit = {},
+    onHighlights: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val section by state.section.collectAsState()
@@ -86,6 +88,7 @@ fun Sidebar(
         SidebarRow("Da leggere", Icons.Outlined.MarkunreadMailbox, section == Section.Unread) { state.select(Section.Unread) }
         SidebarRow("Archivio", Icons.Outlined.Archive, section == Section.Archive) { state.select(Section.Archive) }
         SidebarRow("Cestino", Icons.Outlined.Delete, section == Section.Trash) { state.select(Section.Trash) }
+        SidebarRow("Evidenziazioni", Icons.Outlined.BorderColor, false, onClick = onHighlights)
 
         HorizontalDivider(Modifier.padding(vertical = 8.dp, horizontal = 12.dp))
         Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {

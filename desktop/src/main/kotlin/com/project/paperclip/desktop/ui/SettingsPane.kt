@@ -75,6 +75,7 @@ fun SettingsPane(
         ) {
             extraSections()
             WindowsSection(services, onMessage)
+            ResurfaceSettingsCard()
             BackupSection(services, actions, onMessage)
             ExportSection(actions)
         }

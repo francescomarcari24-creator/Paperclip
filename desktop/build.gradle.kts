@@ -73,6 +73,13 @@ dependencies {
     implementation(libs.jna.platform)
     // PDF reader: renders pages, finds their text for highlights
     implementation(libs.pdfbox)
+    // Offline copies of links (the phone runs Readability.js in a WebView). Its Jackson, old and
+    // only for metadata the app doesn't use, is left out; jsoup comes from the phone's version
+    implementation(libs.readability4j) {
+        exclude(group = "com.fasterxml.jackson.module")
+        exclude(group = "com.fasterxml.jackson.core")
+        exclude(group = "org.jsoup")
+    }
     // Skia runtime for the OS and architecture of the machine running the build (x64 or ARM64)
     implementation(compose.desktop.currentOs)
     implementation(libs.compose.material3)
@@ -98,6 +105,8 @@ val testClassNames = listOf(
     "com.project.paperclip.desktop.reader.PdfFileTest",
     "com.project.paperclip.desktop.FileFormatsTest",
     "com.project.paperclip.desktop.reminder.DesktopRemindersTest",
+    "com.project.paperclip.desktop.resurface.ResurfaceTest",
+    "com.project.paperclip.desktop.content.DesktopIndexerTest",
 )
 
 /**

@@ -9,6 +9,7 @@ import com.project.paperclip.desktop.sync.DeletedItem
 import com.project.paperclip.desktop.sync.DesktopSync
 import com.project.paperclip.data.model.ArchiveItem
 import com.project.paperclip.desktop.reminder.DesktopReminders
+import com.project.paperclip.desktop.content.DesktopIndexer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import java.io.File
@@ -41,12 +42,14 @@ class AppServices {
     val requests = MutableSharedFlow<UiRequest>(extraBufferCapacity = 32)
 
     val reminders = DesktopReminders(database, repository, scope) { requests.tryEmit(UiRequest.Reminder(it)) }
+    val indexer = DesktopIndexer(database, scope)
 
     /** Starts what works in the background. */
     fun start() {
         runCatching { sync.start() }
         autoBackup.start()
         reminders.start()
+        indexer.start()
     }
 
     fun stop() {

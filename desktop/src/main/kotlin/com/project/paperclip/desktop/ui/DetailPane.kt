@@ -33,6 +33,10 @@ import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RestoreFromTrash
+import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import com.project.paperclip.desktop.readaloud.ReadAloud
+import com.project.paperclip.desktop.readaloud.ReadAloudText
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.NotificationAdd
 import androidx.compose.material.icons.outlined.NotificationsActive
@@ -98,6 +102,7 @@ fun DetailPane(
     var confirmDelete by remember(itemId) { mutableStateOf(false) }
     var reminderOpen by remember(itemId) { mutableStateOf(false) }
     val unlocked by PrivateItems.unlocked.collectAsState()
+    val speaking by ReadAloud.speaking.collectAsState()
 
     val current: ArchiveItemWithDetails = details ?: run {
         Box(modifier.fillMaxSize())
@@ -141,6 +146,17 @@ fun DetailPane(
                         if (item.isUnread) "Segna come letto" else "Segna da leggere",
                         if (item.isUnread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread
                     ) { act { setRead(item, item.isUnread) } }
+                }
+                val readable = item.itemType == ItemType.NOTE || item.itemType == ItemType.CHECKLIST ||
+                    (item.itemType == ItemType.LINK && content?.articleJson != null)
+                if (readable) {
+                    Action(
+                        if (speaking == item.id) "Ferma la lettura" else "Leggi ad alta voce",
+                        if (speaking == item.id) Icons.Outlined.StopCircle else Icons.AutoMirrored.Outlined.VolumeUp,
+                        active = speaking == item.id
+                    ) {
+                        if (speaking == item.id) ReadAloud.stop() else ReadAloud.speak(item.id, ReadAloudText.of(item, content))
+                    }
                 }
                 Action("Condividi come file .paperclip", Icons.Outlined.Share) { onShare(item) }
                 Action("Sposta nel cestino (Canc)", Icons.Outlined.Delete) {

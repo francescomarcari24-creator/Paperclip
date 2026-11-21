@@ -102,6 +102,14 @@ fun FeedPane(
                 TextButton(onClick = onEmptyTrash) { Text("Svuota cestino") }
             }
         }
+        // Riscopri only above the plain feed, as on the phone
+        val resurfaced by state.resurfaced.collectAsState()
+        val query by state.query.collectAsState()
+        val tagFilter by state.tagFilter.collectAsState()
+        val typeFilter by state.typeFilter.collectAsState()
+        if (section == Section.All && query.isBlank() && tagFilter.isEmpty() && typeFilter == null) {
+            ResurfaceRow(resurfaced) { state.open(it.id) }
+        }
         if (items.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(

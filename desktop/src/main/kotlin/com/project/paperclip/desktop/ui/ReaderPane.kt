@@ -29,6 +29,9 @@ import androidx.compose.material.icons.outlined.FormatColorText
 import androidx.compose.material.icons.outlined.Notes
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.TextDecrease
+import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import com.project.paperclip.desktop.readaloud.ReadAloud
 import androidx.compose.material.icons.outlined.TextIncrease
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -171,6 +174,16 @@ fun ReaderPane(state: ArchiveState, itemId: Long, onMessage: (String) -> Unit, m
                     )
                 }
                 Spacer(Modifier.weight(1f))
+                val speaking by ReadAloud.speaking.collectAsState()
+                IconButton(onClick = {
+                    if (speaking == itemId) ReadAloud.stop()
+                    else layout?.let { l -> ReadAloud.speak(itemId, (article?.title.orEmpty() + "\n" + l.fullText).trim()) }
+                }) {
+                    Icon(
+                        if (speaking == itemId) Icons.Outlined.StopCircle else Icons.AutoMirrored.Outlined.VolumeUp,
+                        contentDescription = if (speaking == itemId) "Ferma la lettura" else "Leggi ad alta voce"
+                    )
+                }
                 IconButton(onClick = { fontSize = (fontSize - 1).coerceAtLeast(12f); DesktopSettings.set("readerSize", fontSize.toString()) }) {
                     Icon(Icons.Outlined.TextDecrease, contentDescription = "Testo più piccolo")
                 }

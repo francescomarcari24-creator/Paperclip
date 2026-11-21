@@ -360,6 +360,9 @@ private fun FrameWindowScope.App(window: ComposeWindow, services: AppServices, o
             onShareItem = { actions.shareItem(it) },
             onShareFolder = { actions.shareFolder(it) },
             settings = { SettingsPane(services, actions, onClose = { state.closePane() }, onMessage = ::message) },
+            onOpenHighlights = { item ->
+                state.pane.value = if (item.itemType == ItemType.PDF) Pane.Pdf(item.id) else Pane.Reader(item.id)
+            },
         )
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
     }

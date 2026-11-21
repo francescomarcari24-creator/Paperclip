@@ -16,8 +16,11 @@ jmdns = "3.6.5"
 jna = "5.19.1"
 # PDF pages and their text, for the PDF reader and its highlights
 pdfbox = "3.0.8"
+# Offline copies of links made on the PC: Readability (the phone runs Readability.js in a WebView)
+readability4j = "1.0.8"
 
 [libraries]
+readability4j = { group = "net.dankito.readability4j", name = "readability4j", version.ref = "readability4j" }
 pdfbox = { group = "org.apache.pdfbox", name = "pdfbox", version.ref = "pdfbox" }
 jmdns = { group = "org.jmdns", name = "jmdns", version.ref = "jmdns" }
 jna-platform = { group = "net.java.dev.jna", name = "jna-platform", version.ref = "jna" }
