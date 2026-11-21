@@ -121,22 +121,42 @@ compose.desktop {
             // every backup import fails. jdk.crypto.ec: pairing with the phone (ECDH P-256).
             // java.logging: jmDNS. testPackagedRuntime runs the tests on this runtime.
             modules("java.sql", "jdk.unsupported", "java.naming", "jdk.crypto.ec", "java.logging")
-            // jpackage builds for the host only: the ARM64 package is made on an ARM64 machine
-            targetFormats(TargetFormat.Msi, TargetFormat.Exe)
+            // jpackage builds for the host only: the ARM64 package is made on an ARM64 machine.
+            // MSI only: fixMsiUpgrade corrects it after jpackage, an .exe would wrap it uncorrected
+            targetFormats(TargetFormat.Msi)
             packageName = "Paperclip"
-            packageVersion = "1.0.2"
+            // Raise it for every installer given out: a new MSI replaces an older installed version
+            packageVersion = "1.0.4"
             description = "Archivio personale di link, note, foto e documenti"
             vendor = "Paperclip"
             windows {
                 menuGroup = "Paperclip"
                 menu = true
                 shortcut = true
-                // Stable id, so a new version replaces the installed one
+                // Stable id, so a new version replaces the installed one (with fixMsiUpgrade)
                 upgradeUuid = "6f3c2b8e-4f4d-4a0e-9a63-2d5c4f1b7e21"
             }
         }
     }
 }
+
+/**
+ * jpackage's MSI installs every version next to the previous ones instead of replacing them
+ * (its custom action clears the versions Windows Installer found): packaging/fix-msi-upgrade.ps1
+ * corrects each MSI right after it is built, so there is one Paperclip, updated by each new MSI.
+ */
+val fixMsiUpgrade = tasks.register<Exec>("fixMsiUpgrade") {
+    val msiDir = layout.buildDirectory.dir("compose/binaries/main/msi")
+    val script = file("packaging/fix-msi-upgrade.ps1")
+    inputs.file(script)
+    doFirst {
+        val msi = msiDir.get().asFile.listFiles { f -> f.extension == "msi" }?.maxByOrNull { it.lastModified() }
+            ?: error("No MSI in ${msiDir.get().asFile}")
+        commandLine("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script.absolutePath, "-Msi", msi.absolutePath)
+    }
+}
+
+tasks.matching { it.name == "packageMsi" }.configureEach { finalizedBy(fixMsiUpgrade) }
 
 /**
  * A twin of the Java runtime bundled with the app: same JDK, same modules (read from the

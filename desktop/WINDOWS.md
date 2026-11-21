@@ -80,6 +80,23 @@ desktop/
   - **sqlite-jdbc e i metadati:** invalida quelli di un ResultSet quando le righe finiscono, ma Room legge i nomi delle colonne anche dopo: `JdbcSQLiteDriver` li legge una volta dalla query preparata.
   - **JDK x64 su PC ARM:** i toolchain di Gradle non distinguono l'architettura e su questo PC scelgono un JDK x64 (emulato), che poi non carica la Skia ARM64. Per questo run, test e pacchetto usano il JDK di Gradle.
 
+## Aggiornamenti
+
+C'è una sola app Paperclip installata, e ogni nuovo MSI la sostituisce. Per un nuovo installer basta alzare `packageVersion` in `build.gradle.kts`.
+
+Così com'è, l'MSI di jpackage installava ogni versione accanto alle precedenti. La sua azione `JpFindRelatedProducts` cancellava le versioni trovate da Windows Installer (`JP_UPGRADABLE_FOUND`, `MIGRATE`, visto con `msiexec /l*v`), e `RemoveExistingProducts` era in una posizione non valida, prima di `InstallValidate`. `packaging/fix-msi-upgrade.ps1`, eseguito da `fixMsiUpgrade` subito dopo `packageMsi`:
+- toglie quell'azione;
+- sposta `RemoveExistingProducts` fra `InstallValidate` e `InstallInitialize`: le versioni vecchie si disinstallano, poi si installa la nuova;
+- rende una versione più nuova solo "rilevata" e ferma l'installazione con un messaggio (`PcBlockDowngrade`).
+
+Lo script controlla il risultato e fa fallire la build se jpackage cambia l'MSI. Solo il formato MSI: un `.exe` conterrebbe l'MSI non corretto.
+
+Provato il 21/11/2026:
+- la 1.0.3 ha rimosso le versioni 1.0.0, 1.0.1 e 1.0.2 installate in parallelo;
+- la 1.0.4 ha sostituito la 1.0.3;
+- la 1.0.3 sopra la 1.0.4 viene rifiutata;
+- l'archivio e i collegamenti restano.
+
 ## Come si usa
 
 Tutti i comandi vanno lanciati dalla cartella `desktop/`, con `JAVA_HOME` su un JDK 21 completo **della stessa architettura dell'app che si vuole**: su questo PC (Surface, Snapdragon X) `C:\Users\franc\.jdks\ms-21-aarch64` per ARM64. Gli altri JDK in `.jdks` sono x64.
@@ -90,7 +107,7 @@ Tutti i comandi vanno lanciati dalla cartella `desktop/`, con `JAVA_HOME` su un 
 | `gradlew test` | test con il JDK normale |
 | `gradlew check` | test, più gli stessi test sul runtime Java dell'app impacchettata (`testPackagedRuntime`) |
 | `gradlew createDistributable` | crea `build/compose/binaries/main/app/Paperclip/Paperclip.exe` |
-| `gradlew packageMsi` | crea l'installer `build/compose/binaries/main/msi/Paperclip-1.0.0.msi` |
+| `gradlew packageMsi` | crea l'installer `build/compose/binaries/main/msi/Paperclip-<versione>.msi`, corretto per gli aggiornamenti |
 
 **Test su un backup vero.** Il backup resta fuori dal repository: si passa con le variabili d'ambiente `PAPERCLIP_TEST_BACKUP` (percorso del file) e `PAPERCLIP_TEST_BACKUP_PASSWORD` (se è cifrato). Senza le variabili, quei test vengono saltati.
 
@@ -108,15 +125,14 @@ Ultima esecuzione (21/11/2026, JDK ARM64, backup vero): 24 test superati, sia co
 
 ## Problemi aperti
 
-1. **L'MSI non sostituisce la versione precedente:** l'azione `JpFindRelatedProducts` di jpackage cancella `JP_UPGRADABLE_FOUND` e `MIGRATE` (visto nel log di `msiexec /l*v`), così `RemoveExistingProducts` non rimuove nulla e in "App installate" restano più versioni nella stessa cartella. I file sono quelli dell'ultima, ma va risolto (template WiX o disinstallazione della precedente).
+1. ~~L'MSI non sostituisce la versione precedente~~: risolto nella 1.0.3 (vedi "Aggiornamenti").
 2. **Se l'app Android cambia il database** (nuova versione, nuova migrazione), `PhoneSchemaTest` fallisce. Va aggiornato `DesktopDatabase`, scritta la migrazione per il desktop e aggiunto il nuovo hash in `phoneIdentityHashes`.
 3. **Codice duplicato dal telefono**, perché quei file dipendono da Android: formato dei backup (`BackupArchive`), protocollo e merge della sync (`sync/`), impaginazione del lettore (`ArticleLayout`). Una modifica al protocollo o al lettore sul telefono va ripetuta qui.
 4. **Memoria:** circa 430 MB all'avvio (JVM più Skia), da ottimizzare.
 
 ## Prossimi passi
 
-1. **Aggiornamenti dell'MSI** (problema aperto 1).
-2. **Copia offline creata dal PC:** oggi la crea il telefono e arriva con la sync (Readability gira solo nel suo WebView); sul PC servirebbe un estrattore JVM (es. Readability4J).
-3. **Esportare backup** dall'interfaccia e verificare che il telefono li importi; file `.paperclip`.
-4. **Funzioni Windows:** promemoria come notifiche, icona nella tray, Windows Hello per gli elementi privati, OCR e sintesi vocale di Windows.
-5. **Dimensioni:** l'MSI pesa circa 119 MB (runtime Java, Skia, icone Material complete); ProGuard sulle icone lo ridurrebbe.
+1. **Copia offline creata dal PC:** oggi la crea il telefono e arriva con la sync (Readability gira solo nel suo WebView); sul PC servirebbe un estrattore JVM (es. Readability4J).
+2. **Esportare backup** dall'interfaccia e verificare che il telefono li importi; file `.paperclip`.
+3. **Funzioni Windows:** promemoria come notifiche, icona nella tray, Windows Hello per gli elementi privati, OCR e sintesi vocale di Windows.
+4. **Dimensioni:** l'MSI pesa circa 119 MB (runtime Java, Skia, icone Material complete); ProGuard sulle icone lo ridurrebbe.
