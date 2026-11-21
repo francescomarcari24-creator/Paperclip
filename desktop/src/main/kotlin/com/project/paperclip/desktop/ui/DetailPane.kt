@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import com.project.paperclip.desktop.readaloud.ReadAloud
+import com.project.paperclip.desktop.organize.LinkChecker
 import com.project.paperclip.desktop.readaloud.ReadAloudText
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.NotificationAdd
@@ -103,6 +104,8 @@ fun DetailPane(
     var reminderOpen by remember(itemId) { mutableStateOf(false) }
     val unlocked by PrivateItems.unlocked.collectAsState()
     val speaking by ReadAloud.speaking.collectAsState()
+    val brokenLinks by state.brokenLinks.collectAsState()
+    val brokenUrl = brokenLinks[itemId]
 
     val current: ArchiveItemWithDetails = details ?: run {
         Box(modifier.fillMaxSize())
@@ -248,6 +251,22 @@ fun DetailPane(
             }
             Spacer(Modifier.height(16.dp))
 
+            when (item.itemType) {
+                ItemType.LINK -> if (brokenUrl != null && brokenUrl == item.contentUrl) {
+                    Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text("Questa pagina non è più raggiungibile", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                if (content?.articleJson != null) "Ne hai una copia offline. Puoi cercarne una copia anche nell'Internet Archive."
+                                else "Puoi cercarne una copia nell'Internet Archive.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            TextButton(onClick = { scope.launch { MediaFiles.browse(LinkChecker.waybackUrl(item.contentUrl.orEmpty())) } }) { Text("Apri l'Internet Archive") }
+                        }
+                    }
+                }
+                else -> {}
+            }
             when (item.itemType) {
                 ItemType.LINK -> LinkContent(item, hasOfflineCopy = content?.articleJson != null,
                     onOpen = { scope.launch { if (MediaFiles.browse(item.contentUrl.orEmpty())) repository.markOpened(item) } },

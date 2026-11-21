@@ -10,6 +10,10 @@ import com.project.paperclip.desktop.sync.DesktopSync
 import com.project.paperclip.data.model.ArchiveItem
 import com.project.paperclip.desktop.reminder.DesktopReminders
 import com.project.paperclip.desktop.content.DesktopIndexer
+import com.project.paperclip.desktop.importer.ExternalImporter
+import com.project.paperclip.desktop.organize.AutoRules
+import com.project.paperclip.desktop.organize.LinkChecker
+import com.project.paperclip.desktop.organize.RssFeeds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import java.io.File
@@ -43,6 +47,10 @@ class AppServices {
 
     val reminders = DesktopReminders(database, repository, scope) { requests.tryEmit(UiRequest.Reminder(it)) }
     val indexer = DesktopIndexer(database, scope)
+    val rules = AutoRules(database, repository, scope)
+    val rss = RssFeeds(repository, scope)
+    val linkChecker = LinkChecker(repository, scope)
+    val importer = ExternalImporter(database, repository, mediaDir)
 
     /** Starts what works in the background. */
     fun start() {
@@ -50,6 +58,9 @@ class AppServices {
         autoBackup.start()
         reminders.start()
         indexer.start()
+        rules.start()
+        rss.start()
+        linkChecker.start()
     }
 
     fun stop() {

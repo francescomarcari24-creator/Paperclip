@@ -50,6 +50,11 @@ class FileActions(private val services: AppServices, private val onMessage: (Str
         target = FilePickers.save("Condividi la cartella \"${folder.name}\"", DesktopSharePackage.safeFileName(folder.name) + DesktopSharePackage.EXTENSION, DesktopSharePackage.EXTENSION)
     ) { services.sharePackage.write(services.sharePackage.ofFolder(folder.id), folder.name, it) }
 
+    fun shareItems(itemIds: Set<Long>) = run(
+        done = { "Pronto da inviare: ${it.name}" },
+        target = FilePickers.save("Condividi ${itemIds.size} elementi", "Paperclip ${itemIds.size} elementi" + DesktopSharePackage.EXTENSION, DesktopSharePackage.EXTENSION)
+    ) { services.sharePackage.write(services.sharePackage.ofItems(itemIds), "${itemIds.size} elementi", it) }
+
     private val day get() = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
 
     fun exportMarkdown() {

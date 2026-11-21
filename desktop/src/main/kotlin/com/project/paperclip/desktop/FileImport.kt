@@ -73,7 +73,7 @@ object FileImport {
     }
 
     /** Duration of formats Java can read (WAV, AIFF); null for the others. */
-    private fun audioDurationMs(file: File): Long? = runCatching {
+    fun audioDurationMs(file: File): Long? = runCatching {
         AudioSystem.getAudioFileFormat(file).let { format ->
             (format.frameLength / format.format.frameRate * 1000).toLong().takeIf { it > 0 }
         }

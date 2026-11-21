@@ -24,6 +24,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Sync
@@ -72,6 +77,8 @@ fun FeedPane(
     syncing: Boolean,
     onSyncNow: () -> Unit,
     onEmptyTrash: () -> Unit,
+    onShareItems: (Set<Long>) -> Unit = {},
+    onMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val items by state.items.collectAsState()
@@ -87,7 +94,10 @@ fun FeedPane(
     }
 
     Column(modifier.fillMaxSize()) {
+        val selectedIds by state.selected.collectAsState()
+        val broken by state.brokenLinks.collectAsState()
         FeedToolbar(state, searchFocus, syncing, onSyncNow)
+        if (selectedIds.isNotEmpty()) BulkBar(state, onShareItems, onMessage)
         if (section == Section.Trash && items.isNotEmpty()) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -126,7 +136,13 @@ fun FeedPane(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 items(items, key = { it.item.id }) { details ->
-                    ItemCard(details, tree, selected = details.item.id == openId) { state.open(details.item.id) }
+                    val id = details.item.id
+                    ItemCard(
+                        details, tree,
+                        selected = id == openId || id in selectedIds,
+                        checked = id in selectedIds,
+                        broken = broken[id]?.let { it == details.item.contentUrl } == true,
+                    ) { ctrl, shift -> state.click(id, ctrl, shift) }
                 }
             }
         }
@@ -205,12 +221,24 @@ private fun FeedToolbar(state: ArchiveState, searchFocus: FocusRequester, syncin
 /** A feed card, close to the phone's: type and state, title, a preview of the content, folder and tags. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ItemCard(details: ArchiveItemWithDetails, tree: FolderTree, selected: Boolean, onClick: () -> Unit) {
+fun ItemCard(
+    details: ArchiveItemWithDetails,
+    tree: FolderTree,
+    selected: Boolean,
+    checked: Boolean = false,
+    broken: Boolean = false,
+    onClick: (ctrl: Boolean, shift: Boolean) -> Unit,
+) {
     val item = details.item
+    val windowInfo = LocalWindowInfo.current
     Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        colors = CardDefaults.cardColors(
+            containerColor = if (checked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+        ),
         border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth().clickable {
+            onClick(windowInfo.keyboardModifiers.isCtrlPressed, windowInfo.keyboardModifiers.isShiftPressed)
+        },
     ) {
         // Locked private items show nothing of themselves (Windows Hello unlocks them)
         val unlocked by PrivateItems.unlocked.collectAsState()
@@ -241,9 +269,13 @@ fun ItemCard(details: ArchiveItemWithDetails, tree: FolderTree, selected: Boolea
                     modifier = Modifier.weight(1f)
                 )
                 if (item.isPinned) Icon(Icons.Outlined.PushPin, contentDescription = "Fissato", modifier = Modifier.size(16.dp))
+                if (checked) Icon(Icons.Outlined.CheckCircle, contentDescription = "Selezionato", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
             }
             Spacer(Modifier.height(4.dp))
             Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (broken) {
+                Text("Non raggiungibile", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+            }
             val preview: AnnotatedString? = when (item.itemType) {
                 ItemType.LINK -> (item.description?.takeIf { it.isNotBlank() } ?: LinkUrls.normalize(item.contentUrl))?.let(::AnnotatedString)
                 ItemType.CHECKLIST -> DesktopRepository.checklistFromJson(item.checklistJson)

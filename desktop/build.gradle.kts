@@ -60,6 +60,8 @@ dependencies {
     ksp(app.androidx.room.compiler)
     implementation(app.gson)
     implementation(app.jsoup)
+    // Google Keep notes are read with org.json, as on the phone (ExternalImporter)
+    implementation(app.org.json)
 
     implementation(libs.kotlinx.coroutines.core)
     // Coroutines on the Swing event thread, where Compose for desktop runs
@@ -107,6 +109,7 @@ val testClassNames = listOf(
     "com.project.paperclip.desktop.reminder.DesktopRemindersTest",
     "com.project.paperclip.desktop.resurface.ResurfaceTest",
     "com.project.paperclip.desktop.content.DesktopIndexerTest",
+    "com.project.paperclip.desktop.organize.OrganizeTest",
 )
 
 /**
@@ -137,7 +140,7 @@ compose.desktop {
             targetFormats(TargetFormat.Msi)
             packageName = "Paperclip"
             // Raise it for every installer given out: a new MSI replaces an older installed version
-            packageVersion = "1.0.5"
+            packageVersion = "1.0.6"
             description = "Archivio personale di link, note, foto e documenti"
             // Packages and backups open in Paperclip from Explorer (the phone's MIME type)
             fileAssociation(

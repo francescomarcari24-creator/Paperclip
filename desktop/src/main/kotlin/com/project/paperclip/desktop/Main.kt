@@ -203,6 +203,8 @@ private fun FrameWindowScope.App(window: ComposeWindow, services: AppServices, o
     val writing by actions.busy.collectAsState()
 
     LaunchedEffect(Unit) { repository.purgeExpiredTrash() }
+    // The weekly link check's verdicts, shown on cards and in the detail
+    LaunchedEffect(Unit) { services.linkChecker.state.collect { state.brokenLinks.value = services.linkChecker.broken(it) } }
 
     /** A backup is restored with the saved password first, then the user is asked. */
     fun restore(file: File, password: CharArray?) {
@@ -296,6 +298,7 @@ private fun FrameWindowScope.App(window: ComposeWindow, services: AppServices, o
                 }
                 true
             }
+            event.key == Key.Escape && state.selected.value.isNotEmpty() -> { state.clearSelection(); true }
             event.key == Key.Escape && pane !is Pane.Empty -> {
                 when (val p = pane) {
                     is Pane.Editor -> p.itemId?.let { state.open(it) } ?: state.closePane()
@@ -339,6 +342,8 @@ private fun FrameWindowScope.App(window: ComposeWindow, services: AppServices, o
             Item("Cestino") { state.select(Section.Trash) }
             Separator()
             Item("Cerca", shortcut = KeyShortcut(Key.F, ctrl = true)) { runCatching { searchFocus.requestFocus() } }
+            Item("Seleziona tutti gli elementi") { state.selectAll() }
+            Item("Evidenziazioni") { state.pane.value = Pane.Highlights }
         }
     }
 
@@ -359,7 +364,8 @@ private fun FrameWindowScope.App(window: ComposeWindow, services: AppServices, o
             onMessage = ::message,
             onShareItem = { actions.shareItem(it) },
             onShareFolder = { actions.shareFolder(it) },
-            settings = { SettingsPane(services, actions, onClose = { state.closePane() }, onMessage = ::message) },
+            settings = { SettingsPane(services, actions, state, onClose = { state.closePane() }, onMessage = ::message) },
+            onShareItems = { actions.shareItems(it) },
             onOpenHighlights = { item ->
                 state.pane.value = if (item.itemType == ItemType.PDF) Pane.Pdf(item.id) else Pane.Reader(item.id)
             },

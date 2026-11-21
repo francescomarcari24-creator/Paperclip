@@ -58,6 +58,7 @@ import java.io.File
 fun SettingsPane(
     services: AppServices,
     actions: FileActions,
+    archive: ArchiveState,
     onClose: () -> Unit,
     onMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -76,6 +77,9 @@ fun SettingsPane(
             extraSections()
             WindowsSection(services, onMessage)
             ResurfaceSettingsCard()
+            RulesCard(services, archive, onMessage)
+            RssCard(services, onMessage)
+            ImportAndLinksCard(services, onMessage)
             BackupSection(services, actions, onMessage)
             ExportSection(actions)
         }

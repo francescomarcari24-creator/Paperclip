@@ -47,6 +47,15 @@ class DesktopRepository(
     /** Items outside the trash, archived ones included (Riscopri picks among them). */
     fun activeItems(): Flow<List<ArchiveItem>> = archiveDao.getActiveItemsFlow()
 
+    /** Every item, archived and trashed ones included. */
+    suspend fun allItems(): List<ArchiveItem> = archiveDao.getAllItems()
+
+    /** Saved links outside the trash. */
+    suspend fun linkItems(): List<ArchiveItem> = archiveDao.getLinkItems()
+
+    /** Addresses of the saved links outside the trash. */
+    suspend fun linkUrls(): List<String> = archiveDao.getLinkItems().mapNotNull { it.contentUrl }
+
     /** Links and PDFs with highlights, newest change first ("Evidenziazioni"). */
     fun highlightedItems(): Flow<List<ArchiveItem>> = archiveDao.getHighlightedItemsFlow()
 
@@ -113,6 +122,44 @@ class DesktopRepository(
     suspend fun findLinkDuplicate(url: String?, excludeId: Long = 0): ArchiveItem? {
         val key = LinkUrls.normalize(url) ?: return null
         return archiveDao.getLinkItems().firstOrNull { it.id != excludeId && LinkUrls.normalize(it.contentUrl) == key }
+    }
+
+    // Bulk operations on a multi-selection (phone: ArchiveRepository's), each one change for sync
+
+    suspend fun moveItemsToFolder(itemIds: Collection<Long>, folderId: Long?) {
+        if (itemIds.isNotEmpty()) archiveDao.setFolderForItems(itemIds.toList(), folderId, System.currentTimeMillis())
+    }
+
+    suspend fun setItemsArchived(itemIds: Collection<Long>, archived: Boolean) {
+        if (itemIds.isNotEmpty()) archiveDao.setArchivedForItems(itemIds.toList(), archived, System.currentTimeMillis())
+    }
+
+    suspend fun setItemsTrashed(itemIds: Collection<Long>, trashed: Boolean) {
+        if (itemIds.isEmpty()) return
+        val now = System.currentTimeMillis()
+        archiveDao.setDeletedForItems(itemIds.toList(), if (trashed) now else null, now)
+    }
+
+    suspend fun setItemsPinned(itemIds: Collection<Long>, pinned: Boolean) {
+        database.inTransaction {
+            itemIds.forEach { id -> archiveDao.getItemWithDetailsById(id)?.item?.let { update(it.copy(isPinned = pinned)) } }
+        }
+    }
+
+    suspend fun addTagToItems(itemIds: Collection<Long>, tagId: Long) {
+        if (itemIds.isEmpty()) return
+        database.inTransaction {
+            itemIds.forEach { archiveDao.insertItemTagCrossRef(ItemTagCrossRef(itemId = it, tagId = tagId)) }
+            archiveDao.touchItems(itemIds.toList(), System.currentTimeMillis())
+        }
+    }
+
+    suspend fun removeTagFromItems(itemIds: Collection<Long>, tagId: Long) {
+        if (itemIds.isEmpty()) return
+        database.inTransaction {
+            archiveDao.removeTagFromItems(itemIds.toList(), tagId)
+            archiveDao.touchItems(itemIds.toList(), System.currentTimeMillis())
+        }
     }
 
     suspend fun saveFolder(folder: Folder): Long =

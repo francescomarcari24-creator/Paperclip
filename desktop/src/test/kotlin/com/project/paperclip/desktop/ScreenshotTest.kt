@@ -41,15 +41,20 @@ class ScreenshotTest {
         System.setProperty("paperclip.dataDir", Files.createTempDirectory("paperclip-shots").toString())
         runBlocking { BackupImport.import(backup!!, System.getenv("PAPERCLIP_TEST_BACKUP_PASSWORD")?.takeIf { it.isNotEmpty() }?.toCharArray()) }
 
-        val repository = DesktopRepository(DesktopStorage.database, DesktopStorage.mediaDir)
+        val services = AppServices()
+        val repository = services.repository
         val state = ArchiveState(repository, CoroutineScope(SupervisorJob() + Dispatchers.Default))
+        val actions = com.project.paperclip.desktop.ui.FileActions(services) {}
         val all = runBlocking { DesktopStorage.database.archiveDao().getAllItems() }.filter { it.deletedAt == null && !it.isPrivate }
 
         runDesktopComposeUiTest(width = 1400, height = 900) {
             setContent {
                 PaperclipTheme {
                     Surface(Modifier.fillMaxSize()) {
-                        MainLayout(state, null, FocusRequester(), false, {}, {}, {}, {}, {}, {}, {}, {}, {})
+                        MainLayout(
+                            state, null, FocusRequester(), false, {}, {}, {}, {}, {}, {}, {}, {}, {},
+                            settings = { com.project.paperclip.desktop.ui.SettingsPane(services, actions, state, onClose = {}, onMessage = {}) }
+                        )
                     }
                 }
             }
@@ -88,6 +93,14 @@ class ScreenshotTest {
                 state.pane.value = com.project.paperclip.desktop.ui.Pane.Pdf(it.id)
                 shot("06_pdf", waitSteps = 16)
             }
+            state.pane.value = com.project.paperclip.desktop.ui.Pane.Settings
+            shot("07_settings")
+            state.closePane()
+            state.items.value.take(3).forEach { state.click(it.item.id, ctrl = true, shift = false) }
+            shot("08_selection")
+            state.clearSelection()
+            state.pane.value = com.project.paperclip.desktop.ui.Pane.Highlights
+            shot("09_highlights")
         }
     }
 }

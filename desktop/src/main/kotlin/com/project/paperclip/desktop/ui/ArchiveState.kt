@@ -67,6 +67,12 @@ class ArchiveState(val repository: DesktopRepository, val scope: CoroutineScope)
     val tagFilter = MutableStateFlow<Set<Long>>(emptySet())
     val typeFilter = MutableStateFlow<ItemType?>(null)
     val pane = MutableStateFlow<Pane>(Pane.Empty)
+    /** Items selected with Ctrl/Shift+click for a bulk action (phone: long press). */
+    val selected = MutableStateFlow<Set<Long>>(emptySet())
+    /** Links found broken by the weekly check: item id to the URL it was found broken at. */
+    val brokenLinks = MutableStateFlow<Map<Long, String>>(emptyMap())
+    /** Where a Shift+click range starts. */
+    private var anchor: Long? = null
     val sortOrder: StateFlow<SortOrder> = DesktopSettings.sortOrder
 
     val folders: StateFlow<List<Folder>> = repository.folders()
@@ -144,6 +150,35 @@ class ArchiveState(val repository: DesktopRepository, val scope: CoroutineScope)
 
     fun select(section: Section) {
         this.section.value = section
+        clearSelection()
+    }
+
+    /** A card clicked: Ctrl adds or removes it, Shift selects the range from the last one, a plain click opens it. */
+    fun click(itemId: Long, ctrl: Boolean, shift: Boolean) {
+        val ids = items.value.map { it.item.id }
+        when {
+            shift && anchor != null && anchor in ids -> {
+                val from = ids.indexOf(anchor!!)
+                val to = ids.indexOf(itemId)
+                selected.value = selected.value + ids.subList(minOf(from, to), maxOf(from, to) + 1)
+            }
+            ctrl || shift || selected.value.isNotEmpty() -> {
+                selected.value = selected.value.let { if (itemId in it) it - itemId else it + itemId }
+                anchor = itemId
+            }
+            else -> {
+                anchor = itemId
+                open(itemId)
+            }
+        }
+    }
+
+    fun selectAll() {
+        selected.value = items.value.map { it.item.id }.toSet()
+    }
+
+    fun clearSelection() {
+        selected.value = emptySet()
     }
 
     fun open(itemId: Long) {

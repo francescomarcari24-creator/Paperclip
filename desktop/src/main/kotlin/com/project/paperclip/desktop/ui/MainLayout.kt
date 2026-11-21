@@ -38,6 +38,7 @@ fun MainLayout(
     onMessage: (String) -> Unit,
     onShareItem: (ArchiveItem) -> Unit = {},
     onShareFolder: (Folder) -> Unit = {},
+    onShareItems: (Set<Long>) -> Unit = {},
     settings: @Composable () -> Unit = {},
     onOpenHighlights: (ArchiveItem) -> Unit = { state.open(it.id) },
 ) {
@@ -59,7 +60,7 @@ fun MainLayout(
         VerticalDivider()
         Column(Modifier.weight(1f).fillMaxHeight()) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            FeedPane(state, searchFocus, syncing, onSyncNow, onEmptyTrash = onEmptyTrash)
+            FeedPane(state, searchFocus, syncing, onSyncNow, onEmptyTrash = onEmptyTrash, onShareItems = onShareItems, onMessage = onMessage)
         }
         if (pane !is Pane.Empty) {
             VerticalDivider()
