@@ -7,7 +7,7 @@ Punto da cui riprendere lo sviluppo dell'app desktop. Le regole tecniche per chi
 Un'app Windows (x64 e ARM64) che diventi **uno dei dispositivi dell'utente**, come un altro telefono:
 
 - stesso archivio e stessi formati dell'app Android (database, backup, file `.paperclip`);
-- in futuro, sincronizzazione P2P con il telefono sulla rete locale;
+- sincronizzazione P2P con il telefono sulla rete locale, come un dispositivo associato;
 - interfaccia simile a quella dell'app sui **tablet**.
 
 ## Decisioni prese
@@ -29,17 +29,29 @@ desktop/
   build.gradle.kts         elenco dei sorgenti del telefono riusati (phoneSources), packaging, test
   gradle/libs.versions.toml  librerie solo desktop (Compose Multiplatform, SQLite incluso…)
   src/main/kotlin/com/project/paperclip/desktop/
-    Main.kt                finestra: feed, importazione backup, richiesta password
+    Main.kt                finestra, barra dei menu, scorciatoie, trascinamento file, avvio della sync
     DesktopStorage.kt      archivio in %LOCALAPPDATA%\Paperclip (paperclip.db + media/)
+    DesktopSettings.kt     preferenze del PC (ordine del feed, lettore) in settings.properties
     BackupImport.kt        importazione di un backup del telefono
-    data/DesktopDatabase.kt    il database del telefono, aperto con SQLite incluso
+    FileImport.kt          file del PC (scelti o trascinati) che diventano elementi
+    data/DesktopDatabase.kt    il database del telefono, aperto con JdbcSQLiteDriver
+    data/JdbcSQLiteDriver.kt   driver SQLite di Room sopra sqlite-jdbc (ha la libreria ARM64)
+    data/DesktopRepository.kt  le operazioni di ArchiveRepository del telefono
     backup/BackupArchive.kt    il formato dei backup del telefono (lettura, scrittura, ripristino)
+    sync/                  la sincronizzazione P2P del telefono: Protocol (payload, firme,
+                           associazione, framing HTTP), DesktopSync (server, jmDNS, sync),
+                           DesktopMerger (regole di ArchiveMerger), DeviceStores
+    reader/                ArticleLayout (copia offline impaginata, offset delle evidenziazioni),
+                           PdfFile (pagine e testo dei PDF con PDFBox)
+    ui/                    ArchiveState (stato della finestra), MainLayout (tre pannelli),
+                           Sidebar, FeedPane, DetailPane, EditorPane, DevicesPane,
+                           ReaderPane, PdfPane, Dialogs, Media (immagini, app di sistema), Theme
   src/test/…               test (vedi sotto)
 ```
 
 **Sorgenti del telefono riusati così come sono:** entità e DAO di Room, `Converters`, `FolderTree`, `BackupCrypto`, `LinkUrls`, `SocialEmbed`, `LinkPreviewFetcher`, `RichText`, modelli delle evidenziazioni. A ogni build vengono copiati da `app/src/main/java` in `desktop/build/phoneSources` e compilati da lì. Una modifica a quei file nell'app arriva al desktop alla build successiva.
 
-**Parti con una versione desktop**, perché sul telefono dipendono da Android: apertura del database (`DesktopDatabase`) e backup (`BackupArchive`, equivalente a `BackupManager`).
+**Parti con una versione desktop**, perché sul telefono dipendono da Android: apertura del database (`DesktopDatabase`), backup (`BackupArchive`, equivalente a `BackupManager`), operazioni sull'archivio (`DesktopRepository`), sincronizzazione (`sync/`, equivalente a `P2PSyncManager`, `TrustedDevices`, `ArchiveMerger`, `DeletedItems`) e lettore (`ArticleLayout`, equivalente alla pagina di `ReaderMode` più `highlights.js`).
 
 ## Fatto finora
 
@@ -50,13 +62,26 @@ desktop/
   - importazione dei backup del telefono, anche cifrati (`PCLIPENC`, password), dal pulsante "Importa backup";
   - feed vero: fissati in cima, niente archiviati né cestino, cartelle e tag, miniature delle foto, Markdown formattato con `RichText`, elementi privati nascosti;
   - scrittura di backup nello stesso formato del telefono (per ora usata solo nei test).
+- **Fase 3, ARM64 nativo** (21/11/2026): `JdbcSQLiteDriver` sostituisce `sqlite-bundled`; `run`, test e installer usano il JDK con cui gira Gradle (`packagingJdk`). Con `JAVA_HOME` su un JDK ARM64 l'MSI contiene runtime Java e Skia ARM64 (verificato: `jvm.dll` e `skiko-windows-arm64.dll` con machine `0xAA64`).
+- **Fase 4, interfaccia** a tre pannelli (barra laterale, feed, dettaglio):
+  - sezioni Tutti, Fissati, Da leggere, Archivio, Cestino; cartelle annidate (crea, rinomina, sposta, elimina), tag, filtro per tipo, ordinamento, ricerca (anche nel testo estratto e nelle evidenziazioni);
+  - dettaglio per tipo: nota formattata, checklist da spuntare, link (browser, copia offline), foto e disegni (orientamento EXIF), audio, video e PDF con le app di Windows;
+  - editor: nota con la barra del Markdown del telefono (Ctrl+B, Ctrl+I) e testo già formattato mentre si scrive, checklist, link con titolo e anteprima presi dalla pagina e avviso dei doppioni, cartella, tag, fissato;
+  - file trascinati nella finestra o scelti dal menu diventano elementi; un backup trascinato viene ripristinato;
+  - cestino con ripristino ed eliminazione definitiva, svuotato dopo 30 giorni; gli elementi privati non mostrano nulla.
+- **Fase 5, sincronizzazione** col telefono (`sync/`), stesso protocollo: mDNS `_paperclip-sync._tcp`, associazione ECDH P-256 con codice a 6 cifre, richieste firmate HMAC, `/sync`, `/media`, eliminazioni definitive, regole di merge. Automatica con l'app aperta, come la modalità "Con l'app aperta" del telefono. I segreti di associazione sono cifrati con DPAPI di Windows. Solo rete locale.
+- **Fase 6, lettore:**
+  - copia offline degli articoli con evidenziazioni e note, compatibili con quelle del telefono: il testo di riferimento è lo stesso `textContent` che il WebView del telefono calcola (verificato con Chrome headless su un articolo vero: 6370 caratteri identici);
+  - PDF con le evidenziazioni del telefono, nuove evidenziazioni trascinando sul testo, cambio colore ed eliminazione.
 - **Problemi trovati e risolti:**
   - **Percorsi dei file multimediali:** Windows usa `\`, il telefono riconosce i file cercando `/media/`. Il desktop scrive sempre i percorsi con `/` e accetta anche `\` in ingresso.
   - **Importazione fallita nell'app installata:** al runtime Java ridotto mancava il modulo `jdk.unsupported`, che serve a Gson. Ora è incluso, e un test lo controlla (vedi sotto).
+  - **sqlite-jdbc e i metadati:** invalida quelli di un ResultSet quando le righe finiscono, ma Room legge i nomi delle colonne anche dopo: `JdbcSQLiteDriver` li legge una volta dalla query preparata.
+  - **JDK x64 su PC ARM:** i toolchain di Gradle non distinguono l'architettura e su questo PC scelgono un JDK x64 (emulato), che poi non carica la Skia ARM64. Per questo run, test e pacchetto usano il JDK di Gradle.
 
 ## Come si usa
 
-Tutti i comandi vanno lanciati dalla cartella `desktop/`, con `JAVA_HOME` sul JDK di Android Studio (`…\Android Studio\jbr`):
+Tutti i comandi vanno lanciati dalla cartella `desktop/`, con `JAVA_HOME` su un JDK 21 completo **della stessa architettura dell'app che si vuole**: su questo PC (Surface, Snapdragon X) `C:\Users\franc\.jdks\ms-21-aarch64` per ARM64. Gli altri JDK in `.jdks` sono x64.
 
 | Comando | Cosa fa |
 |---|---|
@@ -71,22 +96,26 @@ Tutti i comandi vanno lanciati dalla cartella `desktop/`, con `JAVA_HOME` sul JD
 **I test:**
 - `BackupArchiveTest`: andata e ritorno di un backup, percorsi tra telefono e desktop, password errata, backup vero;
 - `DesktopImportTest`: dal file al feed, sul backup vero;
-- `PhoneSchemaTest`: il database desktop deve restare dichiarato come quello del telefono, con lo stesso hash di schema.
+- `PhoneSchemaTest`: il database desktop deve restare dichiarato come quello del telefono, con lo stesso hash di schema;
+- `JdbcSQLiteDriverTest`: Room sul driver sqlite-jdbc (scritture, transazioni, annullamento, flow, riapertura);
+- `DesktopSyncTest`: due istanze si associano e si sincronizzano su socket veri (cartelle annidate, tag, file, modifiche, eliminazioni, richieste non firmate rifiutate);
+- `ArticleLayoutTest`: testo e offset del lettore come sul telefono; con `PAPERCLIP_READER_DUMP` scrive le pagine del lettore per il confronto con Chromium;
+- `PdfFileTest`: i PDF del backup si aprono, si disegnano e danno il testo con le posizioni;
+- `ScreenshotTest`: non è un controllo; con `PAPERCLIP_SCREENSHOTS` salva le schermate della finestra disegnata fuori schermo.
 
-Ultima esecuzione: 8 test su 8 superati, sia con il JDK sia con il runtime impacchettato.
+Ultima esecuzione (21/11/2026, JDK ARM64, backup vero): 24 test superati, sia con il JDK sia con il runtime impacchettato.
 
 ## Problemi aperti
 
-1. **ARM64 nativo.** Il driver SQLite ufficiale (`androidx.sqlite:sqlite-bundled`) non ha la libreria per Windows ARM64, solo x64. La versione x64 gira sui PC ARM in emulazione. Per l'ARM64 nativo serve un `SQLiteDriver` sopra `org.xerial:sqlite-jdbc`, che ha `Windows/aarch64`. L'installer ARM64 va costruito su una macchina ARM64 o su un runner CI ARM (GitHub Actions `windows-11-arm`).
+1. **Sync con un telefono vero non ancora provata:** il protocollo è ricopiato dal telefono e provato tra due istanze del PC; l'associazione con il telefono va verificata sul campo.
 2. **Se l'app Android cambia il database** (nuova versione, nuova migrazione), `PhoneSchemaTest` fallisce. Va aggiornato `DesktopDatabase`, scritta la migrazione per il desktop e aggiunto il nuovo hash in `phoneIdentityHashes`.
-3. **Il formato dei backup è duplicato** (`BackupArchive` sul desktop, `BackupManager` sul telefono), perché il file del telefono dipende da Android. I test sul backup vero servono a scoprire se divergono.
+3. **Codice duplicato dal telefono**, perché quei file dipendono da Android: formato dei backup (`BackupArchive`), protocollo e merge della sync (`sync/`), impaginazione del lettore (`ArticleLayout`). Una modifica al protocollo o al lettore sul telefono va ripetuta qui.
 4. **Memoria:** circa 430 MB all'avvio (JVM più Skia), da ottimizzare.
 
 ## Prossimi passi
 
-1. **Fase 3, interfaccia da tablet.** Riusare le schermate Compose del telefono che non dipendono da Android: candidate `SettingsScreen`, `FolderTagManagerScreen`, `HighlightsScreen`, `ReminderDialog`, `AppTopBar`, `SwipeableCard`, `BulkEditDialogs`, `ResurfaceSection`. Rifare per desktop dettaglio, editor e card del feed, che usano Intent, Coil Android ecc. Servono anche le icone Material e la navigazione multipiattaforma.
-2. **Esportare backup** dall'interfaccia e verificare che il telefono li importi.
-3. **File `.paperclip`** (condivisione) e **merge** degli archivi, con le stesse regole del telefono (`ArchiveMerger`).
-4. **Fase 4, sincronizzazione P2P** col telefono: mDNS `_paperclip-sync._tcp`, associazione con ECDH P-256 e codice a 6 cifre, richieste firmate HMAC, `/sync` e `/media`. Solo sulla rete locale: Nearby (Bluetooth) esiste solo con Play services.
-5. **Funzioni Windows:** promemoria come notifiche, icona nella tray, Windows Hello per gli elementi privati, OCR e sintesi vocale di Windows, lettore degli articoli offline e dei PDF.
-6. **ARM64 nativo** (problema aperto 1) e una build CI per x64 e ARM64.
+1. **Provare la sincronizzazione con il telefono** (associazione, sync nei due sensi, media, eliminazioni).
+2. **Copia offline creata dal PC:** oggi la crea il telefono e arriva con la sync (Readability gira solo nel suo WebView); sul PC servirebbe un estrattore JVM (es. Readability4J).
+3. **Esportare backup** dall'interfaccia e verificare che il telefono li importi; file `.paperclip`.
+4. **Funzioni Windows:** promemoria come notifiche, icona nella tray, Windows Hello per gli elementi privati, OCR e sintesi vocale di Windows.
+5. **Dimensioni:** l'MSI pesa circa 119 MB (runtime Java, Skia, icone Material complete); ProGuard sulle icone lo ridurrebbe.

@@ -6,7 +6,6 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.immediateTransaction
 import androidx.room.useWriterConnection
-import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import com.project.paperclip.data.local.ArchiveDao
 import com.project.paperclip.data.local.Converters
 import com.project.paperclip.data.local.FolderDao
@@ -23,7 +22,8 @@ import java.io.File
 /**
  * The desktop's archive: the phone's `PaperclipDatabase` (app/.../data/local) with the same
  * entities, DAOs, converters and version, all compiled from the phone's sources. Only opening it
- * differs: the phone's class needs an Android Context. `PhoneSchemaTest` checks that the two
+ * differs: the phone's class needs an Android Context, and SQLite comes from sqlite-jdbc
+ * ([JdbcSQLiteDriver]), the one with a Windows ARM64 library. `PhoneSchemaTest` checks that the two
  * declarations and the generated schemas stay the same.
  *
  * It starts at the current version: there are no older desktop databases to migrate. When the
@@ -67,7 +67,7 @@ abstract class DesktopDatabase : RoomDatabase() {
             Room.inMemoryDatabaseBuilder<DesktopDatabase>(factory = { DesktopDatabase_Impl() }).configure()
 
         private fun RoomDatabase.Builder<DesktopDatabase>.configure(): DesktopDatabase =
-            setDriver(BundledSQLiteDriver())
+            setDriver(JdbcSQLiteDriver())
                 .setQueryCoroutineContext(Dispatchers.IO)
                 .build()
     }

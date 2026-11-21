@@ -64,13 +64,23 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     // Coroutines on the Swing event thread, where Compose for desktop runs
     implementation(libs.kotlinx.coroutines.swing)
-    // SQLite compiled into the app: unlike Android, Windows has no system SQLite for Room
-    implementation(libs.sqlite.bundled)
+    // SQLite for Room, through JdbcSQLiteDriver: sqlite-jdbc ships Windows x64 and ARM64
+    // libraries, androidx's bundled driver only x64
+    implementation(libs.androidx.sqlite)
+    implementation(libs.sqlite.jdbc)
+    // Sync with the phone: mDNS like its NSD, and Windows DPAPI for the pairing secrets
+    implementation(libs.jmdns)
+    implementation(libs.jna.platform)
+    // PDF reader: renders pages, finds their text for highlights
+    implementation(libs.pdfbox)
     // Skia runtime for the OS and architecture of the machine running the build (x64 or ARM64)
     implementation(compose.desktop.currentOs)
     implementation(libs.compose.material3)
+    implementation(libs.compose.material.icons.extended)
 
     testImplementation(app.junit)
+    // Renders the window offscreen for ScreenshotTest
+    testImplementation(libs.compose.ui.test.junit4)
 }
 
 ksp {
@@ -82,26 +92,45 @@ val testClassNames = listOf(
     "com.project.paperclip.desktop.BackupArchiveTest",
     "com.project.paperclip.desktop.DesktopImportTest",
     "com.project.paperclip.desktop.PhoneSchemaTest",
+    "com.project.paperclip.desktop.data.JdbcSQLiteDriverTest",
+    "com.project.paperclip.desktop.sync.DesktopSyncTest",
+    "com.project.paperclip.desktop.reader.ArticleLayoutTest",
+    "com.project.paperclip.desktop.reader.PdfFileTest",
 )
+
+/**
+ * The JDK that runs the app (`run`) and that the installer bundles: a full JDK 21+ with jpackage.
+ * It decides the CPU the app runs on, because jpackage only builds for its own architecture:
+ * Gradle's own JDK when it qualifies (start Gradle with JAVA_HOME on an ARM64 JDK for a native
+ * ARM64 app), else a JDK 21 toolchain. Toolchains can't be told an architecture, so on an ARM64
+ * PC they may pick an x64 JDK, which runs emulated. Android Studio's own JDK has no jpackage.
+ */
+val packagingJdk: File = File(System.getProperty("java.home"))
+    .takeIf { Runtime.version().feature() >= 21 && File(it, "bin/jpackage.exe").isFile }
+    ?: javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+        .get().metadata.installationPath.asFile
 
 compose.desktop {
     application {
         mainClass = "com.project.paperclip.desktop.MainKt"
-        // A full JDK 21 (with jpackage) builds the bundled runtime and the installer; Gradle finds
-        // or downloads it. Android Studio's own JDK has no jpackage.
-        javaHome = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
-            .get().metadata.installationPath.asFile.absolutePath
+        // Runs the app and builds its bundled runtime and installer (see packagingJdk)
+        javaHome = packagingJdk.absolutePath
         nativeDistributions {
             // The Java runtime bundled with the app holds only these modules. jdk.unsupported:
             // Gson creates Kotlin data classes (backup rows) through sun.misc.Unsafe; without it
-            // every backup import fails. testPackagedRuntime runs the tests on this runtime.
-            modules("java.sql", "jdk.unsupported", "java.naming")
+            // every backup import fails. jdk.crypto.ec: pairing with the phone (ECDH P-256).
+            // java.logging: jmDNS. testPackagedRuntime runs the tests on this runtime.
+            modules("java.sql", "jdk.unsupported", "java.naming", "jdk.crypto.ec", "java.logging")
             // jpackage builds for the host only: the ARM64 package is made on an ARM64 machine
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "Paperclip"
             packageVersion = "1.0.0"
+            description = "Archivio personale di link, note, foto e documenti"
+            vendor = "Paperclip"
             windows {
                 menuGroup = "Paperclip"
+                menu = true
+                shortcut = true
                 // Stable id, so a new version replaces the installed one
                 upgradeUuid = "6f3c2b8e-4f4d-4a0e-9a63-2d5c4f1b7e21"
             }
@@ -117,15 +146,14 @@ val testRuntimeImage = tasks.register("testRuntimeImage") {
     dependsOn("createRuntimeImage")
     val release = layout.buildDirectory.file("compose/tmp/main/runtime/release")
     val output = layout.buildDirectory.dir("testRuntime")
-    val jlink = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
-        .map { it.metadata.installationPath.file("bin/jlink.exe").asFile.absolutePath }
+    val jlink = File(packagingJdk, "bin/jlink.exe").absolutePath
     inputs.file(release)
     outputs.dir(output)
     doLast {
         val modules = release.get().asFile.readLines()
             .first { it.startsWith("MODULES=") }.substringAfter('=').trim('"').replace(' ', ',')
         val target = output.get().asFile.apply { deleteRecursively() }
-        val process = ProcessBuilder(jlink.get(), "--add-modules", modules, "--output", target.absolutePath)
+        val process = ProcessBuilder(jlink, "--add-modules", modules, "--output", target.absolutePath)
             .inheritIO().start()
         check(process.waitFor() == 0) { "jlink failed" }
     }
@@ -148,9 +176,16 @@ val testPackagedRuntime = tasks.register<JavaExec>("testPackagedRuntime") {
 }
 
 tasks.test {
+    // The app's JDK, not the compile toolchain: Compose's native library (Skiko) on the classpath
+    // is the one for Gradle's own CPU, and an x64 toolchain can't load the ARM64 one
+    executable = File(packagingJdk, "bin/java.exe").absolutePath
     // A real phone backup for the tests, kept outside the repo (those tests skip when not set)
     environment("PAPERCLIP_TEST_BACKUP", System.getenv("PAPERCLIP_TEST_BACKUP").orEmpty())
     environment("PAPERCLIP_TEST_BACKUP_PASSWORD", System.getenv("PAPERCLIP_TEST_BACKUP_PASSWORD").orEmpty())
+    // Folder for the PNGs of ScreenshotTest (skipped when not set)
+    environment("PAPERCLIP_SCREENSHOTS", System.getenv("PAPERCLIP_SCREENSHOTS").orEmpty())
+    // Folder for ArticleLayoutTest's pages, compared with a headless Chromium (skipped when not set)
+    environment("PAPERCLIP_READER_DUMP", System.getenv("PAPERCLIP_READER_DUMP").orEmpty())
 }
 
 tasks.check {

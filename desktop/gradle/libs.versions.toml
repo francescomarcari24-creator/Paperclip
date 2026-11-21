@@ -4,15 +4,30 @@
 [versions]
 composeMultiplatform = "1.12.2"
 composeMultiplatformMaterial3 = "1.9.0"
+# Frozen at 1.7.3 upstream, works with newer Compose
+composeMultiplatformIcons = "1.7.3"
 kotlinxCoroutines = "1.10.2"
 # Same androidx.sqlite version Room uses
 sqlite = "2.6.2"
+# SQLite for Room (JdbcSQLiteDriver): unlike androidx sqlite-bundled it has a Windows ARM64 library
+sqliteJdbc = "3.54.1.0"
+# P2P sync with the phone: mDNS discovery, and DPAPI for the pairing secrets
+jmdns = "3.6.5"
+jna = "5.19.1"
+# PDF pages and their text, for the PDF reader and its highlights
+pdfbox = "3.0.8"
 
 [libraries]
+pdfbox = { group = "org.apache.pdfbox", name = "pdfbox", version.ref = "pdfbox" }
+jmdns = { group = "org.jmdns", name = "jmdns", version.ref = "jmdns" }
+jna-platform = { group = "net.java.dev.jna", name = "jna-platform", version.ref = "jna" }
+compose-ui-test-junit4 = { group = "org.jetbrains.compose.ui", name = "ui-test-junit4", version.ref = "composeMultiplatform" }
+compose-material-icons-extended = { group = "org.jetbrains.compose.material", name = "material-icons-extended", version.ref = "composeMultiplatformIcons" }
 compose-material3 = { group = "org.jetbrains.compose.material3", name = "material3", version.ref = "composeMultiplatformMaterial3" }
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "kotlinxCoroutines" }
 kotlinx-coroutines-swing = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-swing", version.ref = "kotlinxCoroutines" }
-sqlite-bundled = { group = "androidx.sqlite", name = "sqlite-bundled", version.ref = "sqlite" }
+androidx-sqlite = { group = "androidx.sqlite", name = "sqlite", version.ref = "sqlite" }
+sqlite-jdbc = { group = "org.xerial", name = "sqlite-jdbc", version.ref = "sqliteJdbc" }
 
 [plugins]
 compose-multiplatform = { id = "org.jetbrains.compose", version.ref = "composeMultiplatform" }
