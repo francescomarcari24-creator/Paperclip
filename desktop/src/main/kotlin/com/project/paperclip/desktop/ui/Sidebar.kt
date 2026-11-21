@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.MarkunreadMailbox
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -61,6 +62,8 @@ fun Sidebar(
     onNewFolder: (parent: Folder?) -> Unit,
     onEditFolder: (Folder) -> Unit,
     onDevices: () -> Unit,
+    onShareFolder: (Folder) -> Unit = {},
+    onSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val section by state.section.collectAsState()
@@ -98,6 +101,7 @@ fun Sidebar(
                 indent = entry.depth,
                 iconTint = parseColor(folder.colorHex),
                 onSecondary = { onEditFolder(folder) },
+                onShare = { onShareFolder(folder) },
             ) { state.select(Section.InFolder(folder.id)) }
         }
         if (tree.entries.isEmpty()) {
@@ -128,6 +132,7 @@ fun Sidebar(
 
         HorizontalDivider(Modifier.padding(vertical = 8.dp, horizontal = 12.dp))
         SidebarRow("Dispositivi", Icons.Outlined.Devices, false, onClick = onDevices)
+        SidebarRow("Impostazioni", Icons.Outlined.Settings, false, onClick = onSettings)
     }
 }
 
@@ -166,6 +171,7 @@ private fun SidebarRow(
     indent: Int = 0,
     iconTint: androidx.compose.ui.graphics.Color? = null,
     onSecondary: (() -> Unit)? = null,
+    onShare: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -204,6 +210,7 @@ private fun SidebarRow(
         if (onSecondary != null) {
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("Modifica cartella…") }, onClick = { menu = false; onSecondary() })
+                onShare?.let { share -> DropdownMenuItem(text = { Text("Condividi cartella (.paperclip)…") }, onClick = { menu = false; share() }) }
             }
         }
     }

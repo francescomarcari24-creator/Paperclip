@@ -36,6 +36,9 @@ fun MainLayout(
     onReadOffline: (ArchiveItem) -> Unit,
     onOpenPdf: (ArchiveItem) -> Unit,
     onMessage: (String) -> Unit,
+    onShareItem: (ArchiveItem) -> Unit = {},
+    onShareFolder: (Folder) -> Unit = {},
+    settings: @Composable () -> Unit = {},
 ) {
     val pane by state.pane.collectAsState()
     val syncing by (sync?.syncing ?: kotlinx.coroutines.flow.MutableStateFlow(false)).collectAsState()
@@ -47,6 +50,8 @@ fun MainLayout(
             onNewFolder = onNewFolder,
             onEditFolder = onEditFolder,
             onDevices = onDevices,
+            onShareFolder = onShareFolder,
+            onSettings = { state.pane.value = Pane.Settings },
             modifier = Modifier.width(250.dp)
         )
         VerticalDivider()
@@ -58,7 +63,7 @@ fun MainLayout(
             VerticalDivider()
             Box(Modifier.weight(1f).widthIn(min = 420.dp, max = 900.dp).fillMaxHeight()) {
                 when (val p = pane) {
-                    is Pane.Detail -> DetailPane(state, p.itemId, onReadOffline = onReadOffline, onOpenPdf = onOpenPdf, onMessage = onMessage)
+                    is Pane.Detail -> DetailPane(state, p.itemId, onReadOffline = onReadOffline, onOpenPdf = onOpenPdf, onMessage = onMessage, onShare = onShareItem)
                     is Pane.Editor -> EditorPane(
                         state, p.itemId, p.type,
                         onDone = { id -> if (id != null) state.open(id) else state.closePane() },
@@ -67,6 +72,7 @@ fun MainLayout(
                     Pane.Devices -> if (sync != null) DevicesPane(sync, onClose = { state.closePane() }, onMessage = onMessage)
                     is Pane.Reader -> ReaderPane(state, p.itemId, onMessage = onMessage)
                     is Pane.Pdf -> PdfPane(state, p.itemId, onMessage = onMessage)
+                    Pane.Settings -> settings()
                     Pane.Empty -> {}
                 }
             }

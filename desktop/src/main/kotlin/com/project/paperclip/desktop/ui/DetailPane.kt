@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RestoreFromTrash
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -80,6 +81,7 @@ fun DetailPane(
     onOpenPdf: (ArchiveItem) -> Unit,
     onMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onShare: (ArchiveItem) -> Unit = {},
 ) {
     val repository = state.repository
     val details by remember(itemId) { repository.item(itemId) }.collectAsState(initial = null)
@@ -126,6 +128,7 @@ fun DetailPane(
                         if (item.isUnread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread
                     ) { act { setRead(item, item.isUnread) } }
                 }
+                Action("Condividi come file .paperclip", Icons.Outlined.Share) { onShare(item) }
                 Action("Sposta nel cestino (Canc)", Icons.Outlined.Delete) {
                     act { setTrashed(item, true) }
                     state.closePane()

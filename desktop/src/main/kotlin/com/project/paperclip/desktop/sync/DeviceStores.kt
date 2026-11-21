@@ -2,13 +2,12 @@ package com.project.paperclip.desktop.sync
 
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
-import com.sun.jna.platform.win32.Crypt32Util
+import com.project.paperclip.desktop.Secrets
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.net.InetAddress
-import java.util.Base64
 import java.util.UUID
 
 /** This PC as the other devices see it: a stable id, kept next to the archive, and a readable name. */
@@ -67,16 +66,9 @@ class TrustedDeviceStore(dir: File) {
         _devices.value = list
     }
 
-    private val windows = System.getProperty("os.name").startsWith("Windows")
+    private fun protect(secret: String): String = Secrets.protect(secret)
 
-    private fun protect(secret: String): String =
-        if (windows) "dpapi:" + Base64.getEncoder().encodeToString(Crypt32Util.cryptProtectData(secret.toByteArray()))
-        else "plain:$secret"
-
-    private fun unprotect(value: String): String = when {
-        value.startsWith("dpapi:") -> String(Crypt32Util.cryptUnprotectData(Base64.getDecoder().decode(value.removePrefix("dpapi:"))))
-        else -> value.removePrefix("plain:")
-    }
+    private fun unprotect(value: String): String = Secrets.unprotect(value)
 }
 
 /** Items deleted for good in the last [KEEP_DAYS] days (phone: `DeletedItems`), in deleted_items.json. */

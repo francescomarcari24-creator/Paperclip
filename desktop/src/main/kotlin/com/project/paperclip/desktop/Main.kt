@@ -1,19 +1,13 @@
 package com.project.paperclip.desktop
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -30,50 +24,63 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.KeyShortcut
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.FrameWindowScope
-import androidx.compose.ui.input.key.KeyShortcut
 import androidx.compose.ui.window.MenuBar
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.project.paperclip.data.model.Folder
 import com.project.paperclip.data.model.ItemType
-import com.project.paperclip.desktop.data.DesktopRepository
+import com.project.paperclip.desktop.backup.BackupPassword
+import com.project.paperclip.desktop.sharing.DesktopSharePackage
 import com.project.paperclip.desktop.ui.ArchiveState
 import com.project.paperclip.desktop.ui.ConfirmDialog
-import com.project.paperclip.desktop.ui.PairingDialog
-import com.project.paperclip.desktop.sync.DeletedItem
-import com.project.paperclip.desktop.sync.DesktopSync
-import com.project.paperclip.desktop.ui.MainLayout
-import com.project.paperclip.desktop.ui.DetailPane
-import com.project.paperclip.desktop.ui.EditorPane
-import com.project.paperclip.desktop.ui.FeedPane
+import com.project.paperclip.desktop.ui.FileActions
+import com.project.paperclip.desktop.ui.FilePickers
 import com.project.paperclip.desktop.ui.FolderDialog
+import com.project.paperclip.desktop.ui.MainLayout
+import com.project.paperclip.desktop.ui.MediaFiles
+import com.project.paperclip.desktop.ui.PairingDialog
 import com.project.paperclip.desktop.ui.Pane
+import com.project.paperclip.desktop.ui.PaperclipTheme
 import com.project.paperclip.desktop.ui.PasswordDialog
 import com.project.paperclip.desktop.ui.Section
-import com.project.paperclip.desktop.ui.Sidebar
-import com.project.paperclip.desktop.ui.PaperclipTheme
+import com.project.paperclip.desktop.ui.SettingsPane
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
-import java.awt.FileDialog
 import java.awt.datatransfer.DataFlavor
 import java.awt.dnd.DnDConstants
 import java.awt.dnd.DropTarget
 import java.awt.dnd.DropTargetAdapter
 import java.awt.dnd.DropTargetDropEvent
 import java.io.File
+import javax.swing.UIManager
 
-fun main() = application {
-    val state = rememberWindowState(size = DpSize(1400.dp, 900.dp))
-    Window(onCloseRequest = ::exitApplication, title = "Paperclip", state = state, onPreviewKeyEvent = { WindowKeys.handle(it) }) {
-        PaperclipTheme {
-            Surface(Modifier.fillMaxSize()) { App(window) }
+fun main(args: Array<String>) {
+    // Opened again (a .paperclip file, the Start menu): the running Paperclip takes it
+    if (!SingleInstance.claim(args)) return
+    // Folder pickers (Swing) look like Windows' own dialogs
+    runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
+    val services = AppServices()
+    services.start()
+    SingleInstance.openAtStart(args)
+    application {
+        val state = rememberWindowState(size = DpSize(1400.dp, 900.dp))
+        Window(
+            onCloseRequest = { services.stop(); exitApplication() },
+            title = "Paperclip",
+            state = state,
+            onPreviewKeyEvent = { WindowKeys.handle(it) }
+        ) {
+            PaperclipTheme {
+                Surface(Modifier.fillMaxSize()) { App(window, services) }
+            }
         }
     }
 }
@@ -84,17 +91,14 @@ private object WindowKeys {
     fun handle(event: KeyEvent) = handler(event)
 }
 
+/** A received `.paperclip` package waiting for the user's "Importa". */
+private data class PendingPackage(val file: File, val summary: DesktopSharePackage.Summary)
+
 @Composable
-private fun FrameWindowScope.App(window: ComposeWindow) {
+private fun FrameWindowScope.App(window: ComposeWindow, services: AppServices) {
     val scope = rememberCoroutineScope()
-    val sync = remember { DesktopSync(DesktopStorage.database, DesktopStorage.mediaDir, DesktopStorage.dataDir, scope) }
-    val repository = remember {
-        DesktopRepository(DesktopStorage.database, DesktopStorage.mediaDir) { items ->
-            // Remembered so the sync deletes them on the other devices too
-            val now = System.currentTimeMillis()
-            sync.deletedItems.record(items.map { DeletedItem.of(it, now) })
-        }
-    }
+    val sync = services.sync
+    val repository = services.repository
     val pendingPairing by sync.pendingPairing.collectAsState()
     val state = remember { ArchiveState(repository, scope) }
     val pane by state.pane.collectAsState()
@@ -104,6 +108,7 @@ private fun FrameWindowScope.App(window: ComposeWindow) {
     var busy by remember { mutableStateOf(false) }
     var passwordFor by remember { mutableStateOf<File?>(null) }
     var wrongPassword by remember { mutableStateOf(false) }
+    var pendingPackage by remember { mutableStateOf<PendingPackage?>(null) }
     // Folder dialog: (folder being edited, parent of a new one)
     var folderDialog by remember { mutableStateOf<Pair<Folder?, Folder?>?>(null) }
     var confirmEmptyTrash by remember { mutableStateOf(false) }
@@ -112,34 +117,65 @@ private fun FrameWindowScope.App(window: ComposeWindow) {
         scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(text) }
     }
 
+    val actions = remember { FileActions(services) { message(it) } }
+    val writing by actions.busy.collectAsState()
+
     LaunchedEffect(Unit) { repository.purgeExpiredTrash() }
 
-    // The PC is visible to the user's devices and syncs with them while the app is open
-    DisposableEffect(sync) {
-        runCatching { sync.start() }.onFailure { message("Sincronizzazione non avviata: ${it.message}") }
-        onDispose { sync.stop() }
+    /** A backup is restored with the saved password first, then the user is asked. */
+    fun restore(file: File, password: CharArray?) {
+        scope.launch {
+            busy = true
+            val tried = password ?: BackupPassword.get()
+            when (val result = BackupImport.import(file, tried)) {
+                is BackupImport.Result.Success -> message("Backup ripristinato: ${result.items} elementi")
+                BackupImport.Result.PasswordNeeded -> { wrongPassword = false; passwordFor = file }
+                // A wrong saved password: ask without saying "errata", the user typed nothing yet
+                BackupImport.Result.WrongPassword -> { wrongPassword = password != null; passwordFor = file }
+                is BackupImport.Result.Failed -> message("Ripristino non riuscito: ${result.message}")
+            }
+            busy = false
+        }
     }
 
     fun importFiles(files: List<File>) {
         if (files.isEmpty()) return
-        // A Paperclip backup dropped on the window is restored, any other file becomes an item
-        val backup = files.singleOrNull()?.takeIf { it.name.endsWith(".zip", ignoreCase = true) || it.name.endsWith(".paperclip", ignoreCase = true) }
+        val single = files.singleOrNull()?.takeIf { it.name.endsWith(".zip", ignoreCase = true) || it.name.endsWith(".paperclip", ignoreCase = true) }
         scope.launch {
-            busy = true
-            if (backup != null) {
-                runBackupImport(backup, null, onPassword = { wrong -> wrongPassword = wrong; passwordFor = backup }, onMessage = ::message)
-            } else {
-                val folderId = (state.section.value as? Section.InFolder)?.folderId
-                val result = FileImport.import(files, repository, folderId)
-                result.imported.singleOrNull()?.let { state.open(it) }
-                message(
-                    buildString {
-                        append(if (result.imported.size == 1) "1 file importato" else "${result.imported.size} file importati")
-                        if (result.skipped.isNotEmpty()) append(" · non supportati: ${result.skipped.joinToString()}")
-                    }
-                )
+            // A .paperclip file is either a package someone shared or a backup: same extension
+            when (single?.let { services.sharePackage.inspect(it) }) {
+                DesktopSharePackage.Kind.SHARE -> {
+                    runCatching { services.sharePackage.summary(single) }
+                        .onSuccess { pendingPackage = PendingPackage(single, it) }
+                        .onFailure { message("Il file non si apre: ${it.message}") }
+                    return@launch
+                }
+                DesktopSharePackage.Kind.BACKUP -> {
+                    restore(single, null)
+                    return@launch
+                }
+                else -> {}
             }
+            busy = true
+            val folderId = (state.section.value as? Section.InFolder)?.folderId
+            val result = FileImport.import(files, repository, folderId)
+            result.imported.singleOrNull()?.let { state.open(it) }
+            message(
+                buildString {
+                    append(if (result.imported.size == 1) "1 file importato" else "${result.imported.size} file importati")
+                    if (result.skipped.isNotEmpty()) append(" · non supportati: ${result.skipped.joinToString()}")
+                }
+            )
             busy = false
+        }
+    }
+
+    // Files opened from Explorer, or passed by a second launch
+    LaunchedEffect(Unit) {
+        SingleInstance.opened.collect { files ->
+            window.isVisible = true
+            window.toFront()
+            importFiles(files)
         }
     }
 
@@ -164,6 +200,7 @@ private fun FrameWindowScope.App(window: ComposeWindow) {
             event.isCtrlPressed && event.key == Key.F -> { runCatching { searchFocus.requestFocus() }; true }
             event.isCtrlPressed && event.key == Key.N -> { state.create(ItemType.NOTE); true }
             event.isCtrlPressed && event.key == Key.L -> { state.create(ItemType.LINK); true }
+            event.isCtrlPressed && event.key == Key.Comma -> { state.pane.value = Pane.Settings; true }
             event.isCtrlPressed && event.key == Key.E -> {
                 (pane as? Pane.Detail)?.let { detail ->
                     scope.launch {
@@ -191,14 +228,22 @@ private fun FrameWindowScope.App(window: ComposeWindow) {
             Item("Nuova nota", shortcut = KeyShortcut(Key.N, ctrl = true)) { state.create(ItemType.NOTE) }
             Item("Nuova checklist") { state.create(ItemType.CHECKLIST) }
             Item("Nuovo link", shortcut = KeyShortcut(Key.L, ctrl = true)) { state.create(ItemType.LINK) }
-            Item("Importa file…") { importFiles(chooseFiles(window, "Importa file in Paperclip", multiple = true)) }
-            Separator()
-            Item("Ripristina un backup del telefono…") {
-                chooseFiles(window, "Ripristina un backup di Paperclip", multiple = false).firstOrNull()?.let { importFiles(listOf(it)) }
+            Item("Importa file…") { importFiles(FilePickers.open("Importa file in Paperclip", multiple = true, parent = window)) }
+            Item("Apri un file .paperclip…") {
+                FilePickers.open("Apri un pacchetto o un backup di Paperclip", parent = window).firstOrNull()?.let { importFiles(listOf(it)) }
             }
-            Item("Apri la cartella dei dati") { scope.launch { com.project.paperclip.desktop.ui.MediaFiles.openWithSystem(DesktopStorage.dataDir) } }
             Separator()
-            Item("Esci") { kotlin.system.exitProcess(0) }
+            Item("Crea un backup…") { actions.createBackup() }
+            Menu("Esporta in altri formati") {
+                Item("Markdown (Obsidian)…") { actions.exportMarkdown() }
+                Item("Segnalibri del browser…") { actions.exportBookmarks() }
+                Item("Evidenziazioni (Readwise CSV)…") { actions.exportHighlights() }
+            }
+            Separator()
+            Item("Impostazioni", shortcut = KeyShortcut(Key.Comma, ctrl = true)) { state.pane.value = Pane.Settings }
+            Item("Apri la cartella dei dati") { scope.launch { MediaFiles.openWithSystem(DesktopStorage.dataDir) } }
+            Separator()
+            Item("Esci") { services.stop(); kotlin.system.exitProcess(0) }
         }
         Menu("Vista") {
             Item("Tutti") { state.select(Section.All) }
@@ -216,9 +261,9 @@ private fun FrameWindowScope.App(window: ComposeWindow) {
             state = state,
             sync = sync,
             searchFocus = searchFocus,
-            busy = busy,
+            busy = busy || writing,
             onSyncNow = { scope.launch { message(sync.syncAll()) } },
-            onImportFiles = { importFiles(chooseFiles(window, "Importa file in Paperclip", multiple = true)) },
+            onImportFiles = { importFiles(FilePickers.open("Importa file in Paperclip", multiple = true, parent = window)) },
             onNewFolder = { parent -> folderDialog = null to parent },
             onEditFolder = { folder -> folderDialog = folder to null },
             onDevices = { state.pane.value = Pane.Devices },
@@ -226,6 +271,9 @@ private fun FrameWindowScope.App(window: ComposeWindow) {
             onReadOffline = { item -> state.pane.value = Pane.Reader(item.id); scope.launch { repository.markOpened(item) } },
             onOpenPdf = { item -> state.pane.value = Pane.Pdf(item.id); scope.launch { repository.markOpened(item) } },
             onMessage = ::message,
+            onShareItem = { actions.shareItem(it) },
+            onShareFolder = { actions.shareFolder(it) },
+            settings = { SettingsPane(services, actions, onClose = { state.closePane() }, onMessage = ::message) },
         )
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
     }
@@ -237,15 +285,38 @@ private fun FrameWindowScope.App(window: ComposeWindow) {
     passwordFor?.let { file ->
         PasswordDialog(
             wrongPassword = wrongPassword,
-            onConfirm = { password ->
-                passwordFor = null
-                scope.launch {
-                    busy = true
-                    runBackupImport(file, password, onPassword = { wrong -> wrongPassword = wrong; passwordFor = file }, onMessage = ::message)
-                    busy = false
-                }
-            },
+            onConfirm = { password -> passwordFor = null; restore(file, password) },
             onDismiss = { passwordFor = null }
+        )
+    }
+
+    pendingPackage?.let { (file, summary) ->
+        AlertDialog(
+            onDismissRequest = { pendingPackage = null },
+            title = { Text("Importare \"${summary.title}\"?") },
+            text = {
+                Text(
+                    buildString {
+                        summary.sender?.let { append("Da $it. ") }
+                        append(if (summary.itemCount == 1) "1 elemento" else "${summary.itemCount} elementi")
+                        if (summary.folderCount > 0) append(if (summary.folderCount == 1) " in 1 cartella" else " in ${summary.folderCount} cartelle")
+                        append(". Si aggiungono all'archivio: niente del tuo viene sostituito, salvo versioni più vecchie degli stessi elementi.")
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingPackage = null
+                    scope.launch {
+                        busy = true
+                        runCatching { services.sharePackage.import(file) }
+                            .onSuccess { message("Importati: ${it.added} nuovi, ${it.updated} aggiornati") }
+                            .onFailure { message("Importazione non riuscita: ${it.message}") }
+                        busy = false
+                    }
+                }) { Text("Importa") }
+            },
+            dismissButton = { TextButton(onClick = { pendingPackage = null }) { Text("Annulla") } }
         )
     }
 
@@ -279,20 +350,4 @@ private fun FrameWindowScope.App(window: ComposeWindow) {
             onDismiss = { confirmEmptyTrash = false }
         )
     }
-}
-
-private suspend fun runBackupImport(file: File, password: CharArray?, onPassword: (wrong: Boolean) -> Unit, onMessage: (String) -> Unit) {
-    when (val result = BackupImport.import(file, password)) {
-        is BackupImport.Result.Success -> onMessage("Backup ripristinato: ${result.items} elementi")
-        BackupImport.Result.PasswordNeeded -> onPassword(false)
-        BackupImport.Result.WrongPassword -> onPassword(true)
-        is BackupImport.Result.Failed -> onMessage("Ripristino non riuscito: ${result.message}")
-    }
-}
-
-private fun chooseFiles(window: ComposeWindow, title: String, multiple: Boolean): List<File> {
-    val dialog = FileDialog(window, title, FileDialog.LOAD)
-    dialog.isMultipleMode = multiple
-    dialog.isVisible = true
-    return dialog.files.orEmpty().toList()
 }

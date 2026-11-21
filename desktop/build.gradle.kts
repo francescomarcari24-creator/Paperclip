@@ -96,6 +96,7 @@ val testClassNames = listOf(
     "com.project.paperclip.desktop.sync.DesktopSyncTest",
     "com.project.paperclip.desktop.reader.ArticleLayoutTest",
     "com.project.paperclip.desktop.reader.PdfFileTest",
+    "com.project.paperclip.desktop.FileFormatsTest",
 )
 
 /**
@@ -126,8 +127,14 @@ compose.desktop {
             targetFormats(TargetFormat.Msi)
             packageName = "Paperclip"
             // Raise it for every installer given out: a new MSI replaces an older installed version
-            packageVersion = "1.0.4"
+            packageVersion = "1.0.5"
             description = "Archivio personale di link, note, foto e documenti"
+            // Packages and backups open in Paperclip from Explorer (the phone's MIME type)
+            fileAssociation(
+                mimeType = "application/vnd.paperclip",
+                extension = "paperclip",
+                description = "File di Paperclip",
+            )
             vendor = "Paperclip"
             windows {
                 menuGroup = "Paperclip"

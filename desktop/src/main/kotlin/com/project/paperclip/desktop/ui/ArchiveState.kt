@@ -44,6 +44,8 @@ sealed interface Pane {
     data class Reader(val itemId: Long) : Pane
     /** A PDF, with its highlights. */
     data class Pdf(val itemId: Long) : Pane
+    /** "Impostazioni". */
+    data object Settings : Pane
 }
 
 /**

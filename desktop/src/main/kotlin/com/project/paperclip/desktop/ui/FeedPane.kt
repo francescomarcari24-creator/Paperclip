@@ -82,7 +82,7 @@ fun FeedPane(
         is Pane.Editor -> p.itemId
         is Pane.Reader -> p.itemId
         is Pane.Pdf -> p.itemId
-        Pane.Empty, Pane.Devices -> null
+        else -> null
     }
 
     Column(modifier.fillMaxSize()) {
