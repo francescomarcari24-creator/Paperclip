@@ -372,8 +372,10 @@ class DesktopSync(
                     val (streams, address) = listening.accept()
                     launch {
                         streams.use {
-                            runCatching { serve(streams.input.buffered(), streams.output, peerIp = null) { Route.Bluetooth(address) } }
-                                .onFailure { it.printStackTrace() }
+                            runCatching {
+                                serve(streams.input.buffered(), streams.output, peerIp = null) { Route.Bluetooth(address) }
+                                awaitPeerClose(streams.input)
+                            }.onFailure { it.printStackTrace() }
                         }
                     }
                 }
@@ -384,6 +386,18 @@ class DesktopSync(
                 if (bluetoothServer === listening) bluetoothServer = null
             }
             delay(BLUETOOTH_CHECK_MS)
+        }
+    }
+
+    /**
+     * Waits for the caller to close the connection once it has read the whole answer (or for the
+     * receive timeout). Closing first may drop the end of the answer: on Android, closing an
+     * RFCOMM socket discards what is still in flight (a 43 KB archive arrived 3.5 KB short).
+     */
+    private fun awaitPeerClose(input: InputStream) {
+        runCatching {
+            val buffer = ByteArray(256)
+            while (input.read(buffer) >= 0) Unit
         }
     }
 
