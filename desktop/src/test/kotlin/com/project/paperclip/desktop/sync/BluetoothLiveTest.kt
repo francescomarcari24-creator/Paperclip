@@ -29,7 +29,14 @@ class BluetoothLiveTest {
             val result = runCatching {
                 BluetoothLink.exchange(candidate.address, request) { input ->
                     val head = input.readHead() ?: error("nessuna risposta")
-                    val received = input.readBytes().size.toLong()
+                    // As DesktopSync reads it: Content-Length bytes, then it closes (the phone waits for that)
+                    val body = ByteArray(head.contentLength.toInt())
+                    var received = 0L
+                    while (received < body.size) {
+                        val n = input.read(body, received.toInt(), body.size - received.toInt())
+                        if (n < 0) break
+                        received += n
+                    }
                     Triple(head.status, head.contentLength, received)
                 }
             }
