@@ -56,6 +56,7 @@ fun DevicesPane(sync: DesktopSync, onClose: () -> Unit, onMessage: (String) -> U
     val address by sync.address.collectAsState()
     val lastSync by sync.lastSync.collectAsState()
     val searchingHotspot by sync.searchingHotspot.collectAsState()
+    val searchingBluetooth by sync.searchingBluetooth.collectAsState()
     val scope = rememberCoroutineScope()
     var unpair by remember { mutableStateOf<String?>(null) }
 
@@ -95,11 +96,19 @@ fun DevicesPane(sync: DesktopSync, onClose: () -> Unit, onMessage: (String) -> U
                 )
             }
             trusted.forEach { device ->
-                val peer = peers.firstOrNull { it.deviceId == device.deviceId }
+                // The network first: faster than Bluetooth
+                val peer = peers.filter { it.deviceId == device.deviceId }.minByOrNull { it.viaBluetooth }
                 DeviceRow(
                     name = device.name,
                     detail = buildString {
-                        append(if (peer == null) "Non in rete" else if (peer.viaScan) "Raggiungibile (hotspot di questo PC)" else "Raggiungibile")
+                        append(
+                            when {
+                                peer == null -> "Non raggiungibile"
+                                peer.viaBluetooth -> "Raggiungibile via Bluetooth"
+                                peer.viaScan -> "Raggiungibile (hotspot di questo PC)"
+                                else -> "Raggiungibile"
+                            }
+                        )
                         lastSync[device.deviceId]?.let { append(" · sincronizzato ${formatDate(it)}") }
                     },
                 ) {
@@ -116,8 +125,20 @@ fun DevicesPane(sync: DesktopSync, onClose: () -> Unit, onMessage: (String) -> U
                     TextButton(onClick = { unpair = device.deviceId }) { Text("Dissocia") }
                 }
             }
+            if (trusted.isNotEmpty() && sync.bluetoothSupported) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Su reti diverse ma vicini (Wi-Fi che isola i dispositivi, telefono con i dati mobili) il PC raggiunge il telefono via Bluetooth, se è accoppiato in Windows.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (searchingBluetooth) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    TextButton(enabled = !searchingBluetooth, onClick = { sync.searchBluetooth() }) { Text("Cerca via Bluetooth") }
+                }
+            }
 
-            val others = peers.filter { peer -> trusted.none { it.deviceId == peer.deviceId } }
+            val others = peers.filter { peer -> !peer.viaBluetooth && trusted.none { it.deviceId == peer.deviceId } }
             Spacer(Modifier.height(24.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Sulla rete locale", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
@@ -140,7 +161,7 @@ fun DevicesPane(sync: DesktopSync, onClose: () -> Unit, onMessage: (String) -> U
 
             Spacer(Modifier.height(24.dp))
             Text(
-                "La sincronizzazione avviene sulla rete locale, senza server: tutto l'archivio va solo ai dispositivi associati, con richieste firmate. " +
+                "La sincronizzazione avviene sulla rete locale o via Bluetooth, senza server né Internet: tutto l'archivio va solo ai dispositivi associati, con richieste firmate. " +
                     "Con l'app aperta, il PC si sincronizza da solo quando un dispositivo associato compare e dopo ogni modifica. " +
                     "La prima volta Windows chiede di consentire a Paperclip l'accesso alle reti private: serve a farsi trovare dal telefono.",
                 style = MaterialTheme.typography.bodySmall,

@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,11 +41,30 @@ import javax.jmdns.ServiceInfo
 import javax.jmdns.ServiceListener
 
 /**
- * A Paperclip device found on the local network. [viaScan]: found by [HotspotFinder] (the phone
- * whose hotspot this PC uses), not by mDNS: that phone can't see this PC, so the PC starts every
- * exchange. Its [deviceId] is empty until it is known (pairing, or a signed probe).
+ * A Paperclip device in reach. On the local network by default. [viaScan]: found by
+ * [HotspotFinder] (the phone whose hotspot this PC uses), not by mDNS: that phone can't see this
+ * PC, so the PC starts every exchange. Its [deviceId] is empty until it is known (pairing, or a
+ * signed probe). [bluetoothAddress]: a paired device on no shared network, reached over
+ * Bluetooth ([BluetoothLink]); its [ip] and [port] are then unused.
  */
-data class Peer(val serviceName: String, val deviceId: String, val name: String, val ip: String, val port: Int, val viaScan: Boolean = false)
+data class Peer(
+    val serviceName: String,
+    val deviceId: String,
+    val name: String,
+    val ip: String,
+    val port: Int,
+    val viaScan: Boolean = false,
+    val bluetoothAddress: String? = null,
+) {
+    val route: Route get() = bluetoothAddress?.let(Route::Bluetooth) ?: Route.Lan(ip, port)
+    val viaBluetooth: Boolean get() = bluetoothAddress != null
+}
+
+/** Where a device's server answers: an address on the local network, or a Bluetooth address (the phone's PeerRoute). */
+sealed interface Route {
+    data class Lan(val ip: String, val port: Int) : Route
+    data class Bluetooth(val address: String) : Route
+}
 
 /** A pairing waiting for the user to compare [code] on the two screens. */
 data class PendingPairing(val deviceId: String, val name: String, val code: String, val secret: String, val outgoing: Boolean)
@@ -56,7 +76,10 @@ data class PendingPairing(val deviceId: String, val name: String, val code: Stri
  * syncs by itself like the phone's "Con l'app aperta" mode: when a paired device shows up (the
  * one with the smaller id starts) and a few seconds after a change made here.
  *
- * LAN only: the phone's Bluetooth fallback (Nearby Connections) needs Google Play services.
+ * With no shared network (campus Wi-Fi that isolates its clients, the phone on mobile data) a
+ * paired phone is reached over Bluetooth instead: RFCOMM ([BluetoothLink]) to the phone's own
+ * Bluetooth server, the same signed requests. The phone's Nearby Connections needs Google Play
+ * services, so it is not used here.
  */
 @OptIn(FlowPreview::class)
 class DesktopSync(
@@ -64,6 +87,9 @@ class DesktopSync(
     private val mediaDir: File,
     dataDir: File,
     private val scope: CoroutineScope,
+    private val bluetooth: BluetoothTransport = BluetoothLink,
+    /** False in tests of the Bluetooth path: no mDNS nor hotspot scan, the devices only meet over Bluetooth. */
+    private val localNetwork: Boolean = true,
 ) {
     private val gson = Gson()
     val identity = DeviceIdentity(dataDir)
@@ -118,13 +144,24 @@ class DesktopSync(
             }
         }
         // The network may change (another Wi-Fi, a cable): advertise on the current address
-        jobs += scope.launch(Dispatchers.IO) {
+        if (localNetwork) jobs += scope.launch(Dispatchers.IO) {
             while (isActive) {
                 val address = lanAddress()
                 val changed = address?.hostAddress != _address.value
                 if (changed) restartDiscovery(address)
                 runCatching { checkHotspot(force = false, networkChanged = changed) }
                 delay(15_000)
+            }
+        }
+        // Bluetooth: the server the phone fetches media from, and the paired devices off the network
+        if (bluetooth.isSupported) {
+            jobs += scope.launch(Dispatchers.IO) { serveBluetooth() }
+            jobs += scope.launch(Dispatchers.IO) {
+                delay(BLUETOOTH_FIRST_CHECK_MS)
+                while (isActive) {
+                    runCatching { checkBluetooth(force = false) }.onFailure { it.printStackTrace() }
+                    delay(BLUETOOTH_CHECK_MS)
+                }
             }
         }
         // A change made here: send it to the paired devices in reach
@@ -147,6 +184,9 @@ class DesktopSync(
         jobs.clear()
         runCatching { server?.close() }
         server = null
+        // Unblocks its accept()
+        bluetoothServer?.close()
+        bluetoothServer = null
         closeDiscovery()
         _peers.value = emptyList()
         _status.value = "Sincronizzazione non attiva"
@@ -201,8 +241,10 @@ class DesktopSync(
                 val name = info.getPropertyString(Protocol.ATTRIBUTE_NAME)?.takeIf { it.isNotBlank() }
                     ?: trusted.byId(id)?.name ?: id
                 val peer = Peer(event.name, id, name, ip, info.port)
-                // Seen over mDNS: the address found by scanning the hotspot is no longer needed
-                _peers.update { list -> list.filterNot { it.serviceName == peer.serviceName || (it.viaScan && it.ip == peer.ip) } + peer }
+                // Seen over mDNS: the address found by scanning the hotspot, or Bluetooth, are no longer needed
+                _peers.update { list ->
+                    list.filterNot { it.serviceName == peer.serviceName || (it.viaScan && it.ip == peer.ip) || (it.viaBluetooth && it.deviceId == id) } + peer
+                }
                 if (name != id) trusted.rename(id, name)
                 onPeerFound(peer)
             }
@@ -294,6 +336,143 @@ class DesktopSync(
 
     // endregion
 
+    // region Bluetooth
+
+    @Volatile private var bluetoothServer: BluetoothTransport.Server? = null
+    @Volatile private var lastBluetoothScan = 0L
+    private val bluetoothMutex = Mutex()
+    /** Bluetooth address of each paired device found that way, by device id: tried first next time. */
+    private val bluetoothAddresses = ConcurrentHashMap<String, String>()
+
+    /** Whether this PC can use Bluetooth at all (Windows' Bluetooth sockets). */
+    val bluetoothSupported: Boolean get() = bluetooth.isSupported
+
+    private val _searchingBluetooth = MutableStateFlow(false)
+    val searchingBluetooth: StateFlow<Boolean> = _searchingBluetooth.asStateFlow()
+
+    /** Looks at once for the paired devices that aren't on the network (the "Cerca via Bluetooth" button). */
+    fun searchBluetooth() {
+        scope.launch(Dispatchers.IO) { checkBluetooth(force = true) }
+    }
+
+    /**
+     * Answers the phone over Bluetooth: after a sync this PC started, the phone downloads from
+     * here the media it got. Opened again if Bluetooth was off or turned off meanwhile.
+     */
+    private suspend fun serveBluetooth() = coroutineScope {
+        while (isActive) {
+            val listening = bluetooth.listen()
+            if (listening == null) {
+                delay(BLUETOOTH_CHECK_MS)
+                continue
+            }
+            bluetoothServer = listening
+            try {
+                while (isActive) {
+                    val (streams, address) = listening.accept()
+                    launch {
+                        streams.use {
+                            runCatching { serve(streams.input.buffered(), streams.output, peerIp = null) { Route.Bluetooth(address) } }
+                                .onFailure { it.printStackTrace() }
+                        }
+                    }
+                }
+            } catch (_: IOException) {
+                // Closed by stop(), or Bluetooth turned off
+            } finally {
+                listening.close()
+                if (bluetoothServer === listening) bluetoothServer = null
+            }
+            delay(BLUETOOTH_CHECK_MS)
+        }
+    }
+
+    /**
+     * The paired devices that aren't on the network, reached over Bluetooth instead: one already
+     * found is synced regularly (it can't find this PC by itself), and dropped once it stops
+     * answering or shows up on the network. The others are looked for among the devices paired
+     * in Windows every [BLUETOOTH_RESCAN_MS], or at once when [force]d.
+     */
+    private suspend fun checkBluetooth(force: Boolean) = bluetoothMutex.withLock {
+        val reachable = _peers.value.filterNot { it.viaBluetooth }.map { it.deviceId }.toSet()
+        // Back on the network: faster there
+        _peers.update { list -> list.filterNot { it.viaBluetooth && it.deviceId in reachable } }
+        val missing = trusted.devices.value.filter { it.deviceId.isNotEmpty() && it.deviceId !in reachable }
+        if (missing.isEmpty()) {
+            if (force) _status.value = "I dispositivi associati sono già raggiungibili in rete"
+            return@withLock
+        }
+
+        _peers.value.filter { it.viaBluetooth }.forEach { peer ->
+            val last = _lastSync.value[peer.deviceId] ?: 0L
+            if (force || System.currentTimeMillis() - last >= BLUETOOTH_SYNC_MS) {
+                if (!syncNow(peer)) _peers.update { list -> list - peer }
+            }
+        }
+
+        val notFound = missing.filter { device -> _peers.value.none { it.viaBluetooth && it.deviceId == device.deviceId } }
+        val now = System.currentTimeMillis()
+        if (notFound.isEmpty() || (!force && now - lastBluetoothScan < BLUETOOTH_RESCAN_MS)) return@withLock
+        lastBluetoothScan = now
+        _searchingBluetooth.value = true
+        try {
+            if (force) _status.value = "Ricerca dei dispositivi associati via Bluetooth…"
+            val candidates = bluetooth.pairedDevices().filter { it.mayRunPaperclip }
+            // Where each was found last time first: one connection instead of one per paired device
+            val ordered = candidates.sortedByDescending { it.address in bluetoothAddresses.values }
+            val found = mutableListOf<Peer>()
+            for (candidate in ordered) {
+                val remaining = notFound.filter { device -> found.none { it.deviceId == device.deviceId } }
+                if (remaining.isEmpty()) break
+                val known = remaining.firstOrNull { bluetoothAddresses[it.deviceId] == candidate.address }
+                val device = identifyOverBluetooth(candidate.address, listOfNotNull(known) + remaining.filter { it !== known }) ?: continue
+                bluetoothAddresses[device.deviceId] = candidate.address
+                found += Peer(
+                    serviceName = "bluetooth:${candidate.address}",
+                    deviceId = device.deviceId,
+                    name = device.name,
+                    ip = "",
+                    port = 0,
+                    bluetoothAddress = candidate.address
+                )
+            }
+            if (found.isEmpty()) {
+                if (force) {
+                    _status.value = if (candidates.isEmpty()) "Nessun telefono accoppiato al PC: accoppialo nelle impostazioni Bluetooth di Windows"
+                    else "Nessun dispositivo associato raggiungibile via Bluetooth: apri Paperclip sul telefono"
+                }
+                return@withLock
+            }
+            _peers.update { list -> list.filterNot { peer -> found.any { it.deviceId == peer.deviceId && peer.viaBluetooth } } + found }
+            found.forEach { peer ->
+                _status.value = "Trovato ${peer.name} via Bluetooth"
+                syncNow(peer)
+            }
+        } finally {
+            _searchingBluetooth.value = false
+        }
+    }
+
+    /**
+     * Which of [devices] answers on the Paperclip service at [address]: the one whose signature
+     * it accepts (404 for a missing file, not 403). Null if none, or if nothing answers there
+     * (out of reach, Paperclip closed, not a Paperclip device): then the others aren't tried.
+     */
+    private fun identifyOverBluetooth(address: String, devices: List<TrustedDeviceStore.Device>): TrustedDeviceStore.Device? {
+        val path = "/media/paperclip-probe"
+        for (device in devices) {
+            val accepted = try {
+                exchange(Route.Bluetooth(address), "GET $path", headers = Protocol.signedHeaders(device.secret, deviceId, "GET", path)) { head, _ -> head.status == 404 }
+            } catch (_: IOException) {
+                return null
+            }
+            if (accepted) return device
+        }
+        return null
+    }
+
+    // endregion
+
     /** A paired device just showed up: catch up. Only one of the two starts, or they'd sync twice. */
     private fun onPeerFound(peer: Peer) {
         if (trusted.byId(peer.deviceId) == null || deviceId >= peer.deviceId) return
@@ -322,7 +501,7 @@ class DesktopSync(
             _syncing.value = true
             _status.value = "Sincronizzazione con ${peer.name}…"
             try {
-                val remote = exchange(peer.ip, peer.port, "GET /sync", headers = Protocol.signedHeaders(device.secret, deviceId, "GET", "/sync")) { head, input ->
+                val remote = exchange(peer.route, "GET /sync", headers = Protocol.signedHeaders(device.secret, deviceId, "GET", "/sync")) { head, input ->
                     if (head.status == 403) throw IOException(NOT_PAIRED_MESSAGE)
                     if (!head.isOk) throw IOException(head.firstLine)
                     gson.fromJson(input.readBody(head.contentLength), SyncPayload::class.java)
@@ -336,9 +515,9 @@ class DesktopSync(
                     _peers.update { list -> list.map { if (it.viaScan && it.ip == peer.ip) it.copy(deviceId = remote.deviceId) else it } }
                 }
                 _status.value = "Ricezione dei dati da ${peer.name}…"
-                mergePayload(remote, peer.ip, device.secret)
+                mergePayload(remote, mediaRoute(peer.route, remote.port), device.secret)
                 val local = gson.toJson(localPayload()).toByteArray(Charsets.UTF_8)
-                exchange(peer.ip, peer.port, "POST /sync", local, Protocol.signedHeaders(device.secret, deviceId, "POST", "/sync")) { head, _ ->
+                exchange(peer.route, "POST /sync", local, Protocol.signedHeaders(device.secret, deviceId, "POST", "/sync")) { head, _ ->
                     if (head.status == 403) throw IOException(NOT_PAIRED_MESSAGE)
                     if (!head.isOk) throw IOException(head.firstLine)
                 }
@@ -357,10 +536,19 @@ class DesktopSync(
 
     /** Syncs with every paired device in reach; returns the message to show. */
     suspend fun syncAll(): String {
-        val paired = _peers.value.filter { pairedWith(it) != null }
+        if (trusted.devices.value.isEmpty()) return "Nessun dispositivo associato: associa il telefono da Dispositivi"
+        // Those off the network: over Bluetooth, which also syncs the ones it finds
+        val reachable = _peers.value.filter { pairedWith(it) != null && !it.viaBluetooth }.map { it.deviceId }.toSet()
+        val viaBluetooth = if (bluetooth.isSupported && trusted.devices.value.any { it.deviceId !in reachable }) {
+            withContext(Dispatchers.IO) { checkBluetooth(force = true) }
+            _peers.value.filter { it.viaBluetooth && pairedWith(it) != null }
+        } else {
+            emptyList()
+        }
+        val paired = _peers.value.filter { pairedWith(it) != null && !it.viaBluetooth }
         if (paired.isEmpty()) {
-            return if (trusted.devices.value.isEmpty()) "Nessun dispositivo associato: associa il telefono da Dispositivi"
-            else "Nessun dispositivo associato raggiungibile: apri Paperclip sul telefono, sulla stessa rete"
+            return if (viaBluetooth.isNotEmpty()) _status.value
+            else "Nessun dispositivo associato raggiungibile: apri Paperclip sul telefono, sulla stessa rete o vicino al PC col Bluetooth acceso"
         }
         val failed = paired.filterNot { syncNow(it) }
         return when {
@@ -381,11 +569,17 @@ class DesktopSync(
         deletedItems = deletedItems.all()
     )
 
-    /** The peer's deletions first, then its items but those deleted here, then the merge. */
-    private suspend fun mergePayload(payload: SyncPayload, peerIp: String, secret: String) {
+    /** Where the media of a payload received through [route] are downloaded: its sender's server, on [port] over the network. */
+    private fun mediaRoute(route: Route, port: Int): Route = when (route) {
+        is Route.Lan -> Route.Lan(route.ip, port)
+        is Route.Bluetooth -> route
+    }
+
+    /** The peer's deletions first, then its items but those deleted here, then the merge; media from [mediaRoute]. */
+    private suspend fun mergePayload(payload: SyncPayload, mediaRoute: Route, secret: String) {
         applyRemoteDeletions(payload.deletedItems.orEmpty())
         val rows = DesktopMerger.Rows(payload.folders.orEmpty(), payload.tags.orEmpty(), withoutDeleted(payload.items.orEmpty()), payload.crossRefs.orEmpty(), payload.contents)
-        merger.merge(rows) { path -> localizeMedia(path, peerIp, payload.port, secret) }
+        merger.merge(rows) { path -> localizeMedia(path, mediaRoute, secret) }
     }
 
     private suspend fun applyRemoteDeletions(deleted: List<DeletedItem>) {
@@ -413,7 +607,7 @@ class DesktopSync(
     }
 
     /** Maps a peer's media path to the local media folder, downloading the file if missing. */
-    private fun localizeMedia(path: String?, ip: String, port: Int, secret: String): String? {
+    private fun localizeMedia(path: String?, route: Route, secret: String): String? {
         if (path.isNullOrBlank() || path.startsWith("http://") || path.startsWith("https://")) return path
         val fileName = path.replace('\\', '/').substringAfterLast('/')
         if (fileName.isEmpty()) return path
@@ -421,7 +615,7 @@ class DesktopSync(
         if (!(localFile.isFile && localFile.length() > 0)) {
             val temp = File(mediaDir, "$fileName.part")
             try {
-                exchange(ip, port, "GET /media/$fileName", headers = Protocol.signedHeaders(secret, deviceId, "GET", "/media/$fileName")) { head, input ->
+                exchange(route, "GET /media/$fileName", headers = Protocol.signedHeaders(secret, deviceId, "GET", "/media/$fileName")) { head, input ->
                     if (!head.isOk) return@exchange
                     temp.outputStream().use { out -> input.copyExactly(out, head.contentLength) }
                     temp.renameTo(localFile)
@@ -514,13 +708,21 @@ class DesktopSync(
     private suspend fun handleClient(socket: Socket) = socket.use {
         try {
             socket.soTimeout = Protocol.TIMEOUT_MS
-            serve(socket.getInputStream().buffered(), socket.getOutputStream().buffered(), socket.inetAddress?.hostAddress)
+            val peerIp = socket.inetAddress?.hostAddress
+            serve(socket.getInputStream().buffered(), socket.getOutputStream().buffered(), peerIp) { port ->
+                if (peerIp != null && port != null) Route.Lan(peerIp, port) else null
+            }
         } catch (e: Exception) {
             e.printStackTrace()
         }
     }
 
-    private suspend fun serve(input: InputStream, output: java.io.OutputStream, peerIp: String?) {
+    /**
+     * Answers one request, from a socket or over Bluetooth. [peerIp]: the sender's address on the
+     * network, null over Bluetooth. [routeBack]: how to reach the sender's own server, for the
+     * media its payload brings, given the port it says it listens on.
+     */
+    private suspend fun serve(input: InputStream, output: java.io.OutputStream, peerIp: String?, routeBack: (port: Int?) -> Route?) {
         val head = input.readHead() ?: return
         val parts = head.firstLine.split(" ")
         val method = parts.getOrNull(0).orEmpty()
@@ -540,11 +742,12 @@ class DesktopSync(
             method == "POST" && path == "/sync" -> {
                 val payload = gson.fromJson(input.readBody(head.contentLength), SyncPayload::class.java)
                 respond(Protocol.STATUS_OK)
-                if (payload != null && peerIp != null && device != null) {
+                val route = payload?.let { routeBack(it.port) }
+                if (payload != null && route != null && device != null) {
                     syncMutex.withLock {
                         _syncing.value = true
                         try {
-                            mergePayload(payload, peerIp, device.secret)
+                            mergePayload(payload, route, device.secret)
                             // What just arrived is not a change of this PC to send back
                             lastSyncedFingerprint = archiveFingerprint()
                             _lastSync.update { it + (device.deviceId to System.currentTimeMillis()) }
@@ -581,7 +784,7 @@ class DesktopSync(
         }
     }
 
-    /** Sends one request on a fresh connection and hands the response to [readResponse]. */
+    /** Sends one request on a fresh connection to [ip]:[port] and hands the response to [readResponse]. */
     private fun <T> exchange(
         ip: String,
         port: Int,
@@ -589,17 +792,39 @@ class DesktopSync(
         body: ByteArray = ByteArray(0),
         headers: Map<String, String> = emptyMap(),
         readResponse: (HttpHead, InputStream) -> T
-    ): T = Socket().use { socket ->
-        socket.connect(InetSocketAddress(ip, port), Protocol.CONNECT_TIMEOUT_MS)
-        socket.soTimeout = Protocol.TIMEOUT_MS
-        val output = socket.getOutputStream().buffered()
+    ): T = exchange(Route.Lan(ip, port), request, body, headers, readResponse)
+
+    /** Sends one request on a fresh connection through [route] and hands the response to [readResponse]. */
+    private fun <T> exchange(
+        route: Route,
+        request: String,
+        body: ByteArray = ByteArray(0),
+        headers: Map<String, String> = emptyMap(),
+        readResponse: (HttpHead, InputStream) -> T
+    ): T {
         val allHeaders = headers + (Protocol.HEADER_DEVICE to deviceId) + (Protocol.HEADER_PORT to port().toString())
-        output.writeHead("$request HTTP/1.1", body.size.toLong(), allHeaders)
-        output.write(body)
-        output.flush()
-        val input = socket.getInputStream().buffered()
-        val head = input.readHead() ?: throw IOException("Nessuna risposta dal dispositivo")
-        readResponse(head, input)
+        fun response(input: InputStream): T {
+            val head = input.readHead() ?: throw IOException("Nessuna risposta dal dispositivo")
+            return readResponse(head, input)
+        }
+        return when (route) {
+            is Route.Lan -> Socket().use { socket ->
+                socket.connect(InetSocketAddress(route.ip, route.port), Protocol.CONNECT_TIMEOUT_MS)
+                socket.soTimeout = Protocol.TIMEOUT_MS
+                val output = socket.getOutputStream().buffered()
+                output.writeHead("$request HTTP/1.1", body.size.toLong(), allHeaders)
+                output.write(body)
+                output.flush()
+                response(socket.getInputStream().buffered())
+            }
+            is Route.Bluetooth -> {
+                val message = java.io.ByteArrayOutputStream().apply {
+                    writeHead("$request HTTP/1.1", body.size.toLong(), allHeaders)
+                    write(body)
+                }.toByteArray()
+                bluetooth.exchange(route.address, message, ::response)
+            }
+        }
     }
 
     private fun port() = port
@@ -614,6 +839,13 @@ class DesktopSync(
         const val HOTSPOT_SYNC_MS = 2 * 60_000L
         /** How often the hotspot's phone is looked for again once it stopped answering. */
         const val HOTSPOT_RESCAN_MS = 2 * 60_000L
+        /** A paired device reached over Bluetooth is synced by the PC this often (it can't start a sync with the PC). */
+        const val BLUETOOTH_SYNC_MS = 2 * 60_000L
+        /** How often the paired devices off the network are looked for over Bluetooth. */
+        const val BLUETOOTH_RESCAN_MS = 2 * 60_000L
+        const val BLUETOOTH_CHECK_MS = 30_000L
+        /** Mdns and the hotspot get a head start at launch: Bluetooth only for devices they didn't find. */
+        const val BLUETOOTH_FIRST_CHECK_MS = 20_000L
         const val NOT_PAIRED_MESSAGE = "l'altro dispositivo non riconosce questo PC: associateli di nuovo"
 
         private val VIRTUAL = listOf("virtual", "vethernet", "hyper-v", "vmware", "vbox", "wsl", "bluetooth", "loopback", "tap", "tun", "vpn")

@@ -141,7 +141,7 @@ compose.desktop {
             targetFormats(TargetFormat.Msi)
             packageName = "Paperclip"
             // Raise it for every installer given out: a new MSI replaces an older installed version
-            packageVersion = "1.0.7"
+            packageVersion = "1.0.8"
             description = "Archivio personale di link, note, foto e documenti"
             // Packages and backups open in Paperclip from Explorer (the phone's MIME type)
             fileAssociation(

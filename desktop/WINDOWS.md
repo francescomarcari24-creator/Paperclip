@@ -40,7 +40,8 @@ desktop/
     backup/BackupArchive.kt    il formato dei backup del telefono (lettura, scrittura, ripristino)
     sync/                  la sincronizzazione P2P del telefono: Protocol (payload, firme,
                            associazione, framing HTTP), DesktopSync (server, jmDNS, sync),
-                           DesktopMerger (regole di ArchiveMerger), DeviceStores
+                           DesktopMerger (regole di ArchiveMerger), DeviceStores,
+                           HotspotFinder, BluetoothLink (RFCOMM via Winsock e JNA)
     reader/                ArticleLayout (copia offline impaginata, offset delle evidenziazioni),
                            PdfFile (pagine e testo dei PDF con PDFBox)
     ui/                    ArchiveState (stato della finestra), MainLayout (tre pannelli),
@@ -74,6 +75,13 @@ desktop/
   - copia offline degli articoli con evidenziazioni e note, compatibili con quelle del telefono: il testo di riferimento è lo stesso `textContent` che il WebView del telefono calcola (verificato con Chrome headless su un articolo vero: 6370 caratteri identici);
   - PDF con le evidenziazioni del telefono, nuove evidenziazioni trascinando sul testo, cambio colore ed eliminazione.
 - **Hotspot del telefono** (21/11/2026, versione 1.0.2): un telefono che fa da hotspot non usa mDNS sulla sua interfaccia hotspot (Android 17, `dumpsys servicediscovery`: 0 query, nessun socket su `swlan0`; telefono e tablet si vedevano solo via Bluetooth). Il PC allora cerca Paperclip sul gateway (`sync/HotspotFinder`: porte 32768-60999, riconosciuto dalla risposta esatta del suo server), riconosce il telefono associato con una richiesta firmata e avvia lui associazione e sync (subito, dopo ogni modifica e ogni 2 minuti). Provato col telefono vero: trovato in 11 s, note sincronizzate nei due sensi.
+- **Bluetooth su reti diverse** (23/11/2026, versione 1.0.8): PC e telefono nello stesso posto ma su reti diverse (Wi-Fi del campus che isola i dispositivi, telefono con i dati mobili) si sincronizzano via Bluetooth, senza Internet né server di terzi. Scartate Tailscale, relay e cloud (servizi di terzi) e il P2P via Internet (sul campus niente IPv6 né UPnP, il 4G è dietro CGNAT). Nearby del telefono è di Google Play services e su Windows non c'è, quindi il collegamento è RFCOMM standard:
+  - telefono (`util/BluetoothLink`, su `main`): un server RFCOMM con l'UUID di Paperclip `7a1e5c0d-3b8f-4e2a-9c61-5d0f2b8a4e17` passa ogni connessione allo stesso `serve()` del socket; parte con Nearby (impostazione, dispositivi associati, permesso `BLUETOOTH_CONNECT`); `PeerRoute.Bluetooth` per riscaricare i media dal PC;
+  - PC (`sync/BluetoothLink`): socket `AF_BTH` di Winsock via JNA, ARM64 nativo; elenca i dispositivi accoppiati in Windows (`BluetoothFindFirstDevice`, scartando orologi, audio, tastiere e mouse per classe), si collega al servizio Paperclip per UUID (SDP) e apre il proprio server registrato via SDP (`WSASetService`; attenzione al padding di `CSADDR_INFO`: ogni `SOCKET_ADDRESS` occupa 16 byte);
+  - automatico: se un dispositivo associato non è né in rete né sull'hotspot, il PC lo cerca fra gli accoppiati ogni 2 minuti, lo riconosce con una richiesta firmata e sincronizza subito, dopo ogni modifica e ogni 2 minuti; "Sincronizza" e "Cerca via Bluetooth" lo fanno subito. Appena compare in rete si torna alla LAN;
+  - requisiti: telefono accoppiato al PC nelle impostazioni Bluetooth di Windows (una volta) e Paperclip associato come sempre; sul telefono app aperta o sync automatica con la ricerca senza rete attiva;
+  - limite: il Bluetooth classico rende circa 100-200 KB/s, quindi note e link arrivano in pochi secondi, foto e video pesanti molto più lentamente;
+  - provato: enumerazione e registrazione SDP sul PC vero (`BluetoothLinkTest`), sync completa fra due istanze su un Bluetooth simulato (`BluetoothSyncTest`). **Da provare col telefono vero** dopo aver installato l'app Android aggiornata.
 - **Funzioni del telefono portate sul PC** (21/11/2026, versioni 1.0.5-1.0.6):
   - backup manuale e automatico (cartella scelta, ultimi file `paperclip_auto_*`), password dei backup salvata con DPAPI, file `.paperclip` (apertura con doppio clic, condivisione dal dettaglio), pagina HTML, esportazione Markdown/segnalibri/CSV Readwise;
   - promemoria come notifiche di Windows (Apri, Tra 10 min, Fatto), icona nell'area di notifica, avvio con Windows ridotto a icona, una sola istanza, Windows Hello per vedere gli elementi privati;
@@ -128,6 +136,8 @@ Tutti i comandi vanno lanciati dalla cartella `desktop/`, con `JAVA_HOME` su un 
 - `PhoneSchemaTest`: il database desktop deve restare dichiarato come quello del telefono, con lo stesso hash di schema;
 - `JdbcSQLiteDriverTest`: Room sul driver sqlite-jdbc (scritture, transazioni, annullamento, flow, riapertura);
 - `DesktopSyncTest`: due istanze si associano e si sincronizzano su socket veri (cartelle annidate, tag, file, modifiche, eliminazioni, richieste non firmate rifiutate);
+- `BluetoothSyncTest`: due istanze senza rete in comune si trovano e si sincronizzano su un Bluetooth simulato (media nei due sensi, modifiche automatiche, chiamanti non associati rifiutati);
+- `BluetoothLinkTest`: indirizzi e GUID nel formato di Windows; sul PC con Bluetooth, dispositivi accoppiati e server registrato via SDP;
 - `ArticleLayoutTest`: testo e offset del lettore come sul telefono; con `PAPERCLIP_READER_DUMP` scrive le pagine del lettore per il confronto con Chromium;
 - `PdfFileTest`: i PDF del backup si aprono, si disegnano e danno il testo con le posizioni;
 - `ScreenshotTest`: non è un controllo; con `PAPERCLIP_SCREENSHOTS` salva le schermate della finestra disegnata fuori schermo.
@@ -144,5 +154,6 @@ Ultima esecuzione (21/11/2026, JDK ARM64, backup vero): 24 test superati, sia co
 ## Prossimi passi
 
 1. **Da provare sul PC vero:** promemoria, Windows Hello, lettura ad alta voce, disegno, registrazione, fotocamera, PDF da immagini.
-2. **Ancora solo sul telefono:** trascrizione dell'audio, OCR di foto e PDF scansionati (arrivano con la sync), cartelle condivise con altre persone, Nearby senza Wi-Fi.
+2. **Ancora solo sul telefono:** trascrizione dell'audio, OCR di foto e PDF scansionati (arrivano con la sync), cartelle condivise con altre persone, Nearby fra telefoni (il PC usa invece il Bluetooth RFCOMM).
+4. **Sync via Bluetooth più veloce o avviata dal telefono:** oggi la avvia sempre il PC; il telefono potrebbe cercare il PC fra i suoi accoppiati. Per i file pesanti, Wi-Fi Direct (decine di MB/s, senza Internet) richiede un componente WinRT nativo su Windows.
 3. **Dimensioni:** l'MSI pesa circa 119 MB (runtime Java, Skia, icone Material complete); ProGuard sulle icone lo ridurrebbe.
