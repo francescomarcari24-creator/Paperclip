@@ -14,6 +14,8 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.io.InputStream
@@ -85,9 +87,27 @@ class BluetoothLink(
     private suspend fun handle(client: BluetoothSocket) = client.use {
         try {
             serve(client.inputStream.buffered(), client.outputStream.buffered(), client.remoteDevice.address)
+            awaitPeerClose(client)
         } catch (e: Exception) {
             Log.w(TAG, "Bluetooth request failed", e)
         }
+    }
+
+    /**
+     * Waits for the caller to close the connection, once it has read the whole answer: closing
+     * an RFCOMM socket here first discards what is still in flight (a 43 KB archive reached the
+     * PC 3.5 KB short). Reads have no timeout, so a watchdog closes it after [CLOSE_WAIT_MS].
+     */
+    private suspend fun awaitPeerClose(client: BluetoothSocket) = coroutineScope {
+        val watchdog = launch {
+            delay(CLOSE_WAIT_MS)
+            runCatching { client.close() }
+        }
+        runCatching {
+            val buffer = ByteArray(256)
+            while (client.inputStream.read(buffer) >= 0) Unit
+        }
+        watchdog.cancel()
     }
 
     /**
@@ -110,6 +130,7 @@ class BluetoothLink(
     companion object {
         private const val TAG = "BluetoothLink"
         const val SERVICE_NAME = "Paperclip sync"
+        private const val CLOSE_WAIT_MS = 30_000L
 
         /** The Paperclip sync service, the same on the phone and on Windows. */
         val SERVICE_UUID: UUID = UUID.fromString("7a1e5c0d-3b8f-4e2a-9c61-5d0f2b8a4e17")
