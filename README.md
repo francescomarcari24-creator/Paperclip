@@ -17,6 +17,14 @@ An open source Android app for archiving personal content — links, photos, vid
 - **Wear OS companion** (`:wear`): feed, quick notes, voice recordings, tiles and complications, talking to the phone over the Wear Data Layer.
 - RSS/Atom feeds, reminders, broken-link detection.
 
+## Download
+
+Get the latest APK from [Releases](https://github.com/francescomarcari24-creator/Paperclip/releases/latest) and open it on your phone (allow installing from unknown sources when asked). To update, install the new APK over the old one: your archive is kept.
+
+The app can check for new versions itself: **Impostazioni → Aggiornamenti → Verifica aggiornamenti**. It only asks GitHub for the latest release, nothing is sent and nothing is installed automatically.
+
+Requires Android 8.0 or later; the Wear OS companion requires Wear OS 3 or later.
+
 ## Building
 
 Requirements: Android Studio (recent), JDK 21, Android SDK 37.
@@ -37,6 +45,7 @@ Builds are signed with your machine's standard debug key. To have builds from se
 | `app/` | Phone app (Kotlin, Jetpack Compose, Room, WorkManager, Glance widgets) |
 | `wear/` | Wear OS companion app |
 | `CLAUDE.md` | Detailed architecture notes |
+| `CHANGELOG.md` | What changed in each release |
 
 ## License
 

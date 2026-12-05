@@ -14,6 +14,12 @@ Paperclip is an Android app for archiving personal content: links, photos, video
 
 All build types (debug, release, perf) are signed with the debug signing config. When `app/debug.keystore` exists it is used as a shared debug key (`app/build.gradle.kts` and `wear/build.gradle.kts`, `signingConfigs.debug`, default `android`/`androiddebugkey` credentials), so builds from any dev machine that has it install over the app on the device without uninstalling it, which would wipe the user's archive. The file is git-ignored and must never be committed (the repo is public: anyone holding it could sign updates of the installed app); copy it by hand to each dev machine. Without it, Gradle falls back to the per-machine `~/.android/debug.keystore`. A separate release keystore is needed before any Play Store upload.
 
+## Releases and updates
+
+The app is distributed as an APK on GitHub Releases. `update/UpdateChecker.kt` ("Aggiornamenti" card at the bottom of the Settings home, `ui/settings/UpdateCard.kt`) asks the public API for `releases/latest` only when the user taps "Verifica aggiornamenti", compares its tag with the installed `versionName` (`UpdateChecker.isNewer`: dot-separated numbers, a leading `v` and a `-suffix` ignored) and, when newer, shows a dialog leading to the release page. Nothing is downloaded or installed by the app; a 404 (no release yet) counts as up to date.
+
+To publish a version: bump `versionCode` and `versionName` in `app/build.gradle.kts`, add it to `CHANGELOG.md`, build `:app:assembleRelease` with the shared `app/debug.keystore` present (otherwise the APK can't install over existing installs), then create the release with tag `v<versionName>` and the APK attached as `Paperclip-<versionName>.apk`. The tag must match `versionName`, or the app keeps offering the update.
+
 ## Architecture
 
 **No DI framework. Manual wiring happens in `ui/MainActivity.kt`.** `onCreate` builds every singleton-like dependency: `PaperclipDatabase`, `ArchiveRepository`, `FileStorageManager`, the audio managers, `SecurityPreferences`/`SecurityManager`, `BackupManager`, `P2PSyncManager`, and `ReminderScheduler`. It passes them into the `MainViewModel`/`AddEditViewModel` factories and into `PaperclipAppNav`. A new dependency needs to be created there and threaded through the navigation graph. `ui/share/ShareReceiverActivity.kt` is a second entry point (the `ACTION_SEND` target for text, image, video, and audio). It builds its own DB and repository instances separately.

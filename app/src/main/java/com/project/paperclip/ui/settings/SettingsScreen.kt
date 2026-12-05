@@ -206,6 +206,7 @@ private fun SettingsHome(onOpen: (SettingsSection) -> Unit, onOpenP2PSyncClick: 
         SettingsEntry(Icons.Default.Backup, "Backup e ripristino", "File di backup, password e backup automatico") { onOpen(SettingsSection.BACKUP) }
         SettingsEntry(Icons.Default.ImportExport, "Importa ed esporta", "Google Keep, Pocket, segnalibri, Markdown e file ricevuti") { onOpen(SettingsSection.IMPORT_EXPORT) }
     }
+    UpdateCard()
 }
 
 /** A card holding a group of [SettingsEntry] rows, followed by the gap to the next group. */

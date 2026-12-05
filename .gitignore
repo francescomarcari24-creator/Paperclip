@@ -26,3 +26,6 @@ keystore.properties
 /.idea/appInsightsSettings.xml
 /.idea/shelf/
 /.claude/
+
+# Build output of the desktop module (it lives on the desktop branch)
+/desktop/build/
