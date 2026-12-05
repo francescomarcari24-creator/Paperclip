@@ -54,10 +54,14 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
-/** Where a peer's server is reached: an address on the local network, or a Nearby Connections endpoint. */
+/**
+ * Where a peer's server is reached: an address on the local network, a Nearby Connections
+ * endpoint, or a Bluetooth address (BluetoothLink, the Windows app).
+ */
 sealed interface PeerRoute {
     data class Lan(val ip: String, val port: Int) : PeerRoute
     data class Nearby(val endpointId: String) : PeerRoute
+    data class Bluetooth(val address: String) : PeerRoute
 }
 
 data class PeerDevice(
@@ -225,6 +229,11 @@ class P2PSyncManager private constructor(
         serve = { input, output, endpointId -> serve(input.buffered(), output, peerIp = null) { PeerRoute.Nearby(endpointId) } }
     )
 
+    /** The Windows app, with no shared network: it connects, the media it brings are fetched back the same way. */
+    private val bluetooth = BluetoothLink(context) { input, output, address ->
+        serve(input, output, peerIp = null) { PeerRoute.Bluetooth(address) }
+    }
+
     /** When each paired device last synced with this one, by device id. */
     private val lastSyncAt = ConcurrentHashMap<String, Long>()
 
@@ -283,6 +292,8 @@ class P2PSyncManager private constructor(
                 launch {
                     while (session === current) {
                         runCatching { refreshHotspotMdns() }
+                        // Bluetooth may have been turned on (or back on) since
+                        if (!bluetooth.isRunning) refreshNearby()
                         delay(HOTSPOT_CHECK_MS)
                     }
                 }
@@ -306,14 +317,15 @@ class P2PSyncManager private constructor(
     }
 
     /**
-     * Runs Nearby while P2P runs, if it is enabled and allowed and there are paired devices to
-     * look for. Called again when one of those changes (a pairing, the permission granted).
+     * Runs Nearby and the Bluetooth server while P2P runs, if they are enabled and allowed and
+     * there are paired devices to look for. Called again when one of those changes (a pairing,
+     * the permission granted).
      */
     @Synchronized
     fun refreshNearby() {
-        val run = session != null && nearbyEnabled && trustedDevices.devices.value.isNotEmpty() &&
-            NearbyLink.permissionsGranted(context)
-        if (run) nearby.start() else nearby.stop()
+        val wanted = session != null && nearbyEnabled && trustedDevices.devices.value.isNotEmpty()
+        if (wanted && NearbyLink.permissionsGranted(context)) nearby.start() else nearby.stop()
+        if (wanted) bluetooth.start() else bluetooth.stop()
     }
 
     @Synchronized
@@ -335,6 +347,7 @@ class P2PSyncManager private constructor(
             isResolving = false
         }
         nearby.stop()
+        bluetooth.stop()
         lanPeers.value = emptyList()
         _incomingInvites.value = emptyList()
         _pendingPairing.value = null
@@ -998,6 +1011,13 @@ class P2PSyncManager private constructor(
                     write(body)
                 }.toByteArray()
                 nearby.exchange(route.endpointId, message) { input -> response(input.buffered()) }
+            }
+            is PeerRoute.Bluetooth -> {
+                val message = ByteArrayOutputStream().apply {
+                    writeHttpHead("$request HTTP/1.1", body.size.toLong(), allHeaders)
+                    write(body)
+                }.toByteArray()
+                bluetooth.exchange(route.address, message) { input -> response(input) }
             }
         }
     }
