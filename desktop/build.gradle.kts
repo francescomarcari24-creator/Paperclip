@@ -125,11 +125,16 @@ val packagingJdk: File = File(System.getProperty("java.home"))
     ?: javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
         .get().metadata.installationPath.asFile
 
+/** The app's version: the installer's, and the one "Verifica aggiornamenti" compares with GitHub's latest release (tag v<version>). */
+val appVersion = "1.2.0"
+
 compose.desktop {
     application {
         mainClass = "com.project.paperclip.desktop.MainKt"
         // Runs the app and builds its bundled runtime and installer (see packagingJdk)
         javaHome = packagingJdk.absolutePath
+        // Read by update/Updates, in `run` and in the installed app
+        jvmArgs += "-Dpaperclip.version=$appVersion"
         nativeDistributions {
             // The Java runtime bundled with the app holds only these modules. jdk.unsupported:
             // Gson creates Kotlin data classes (backup rows) through sun.misc.Unsafe; without it
@@ -141,7 +146,7 @@ compose.desktop {
             targetFormats(TargetFormat.Msi)
             packageName = "Paperclip"
             // Raise it for every installer given out: a new MSI replaces an older installed version
-            packageVersion = "1.0.9"
+            packageVersion = appVersion
             description = "Archivio personale di link, note, foto e documenti"
             // Packages and backups open in Paperclip from Explorer (the phone's MIME type)
             fileAssociation(

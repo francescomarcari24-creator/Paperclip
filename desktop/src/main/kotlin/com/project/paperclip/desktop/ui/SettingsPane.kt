@@ -82,6 +82,8 @@ fun SettingsPane(
             ImportAndLinksCard(services, onMessage)
             BackupSection(services, actions, onMessage)
             ExportSection(actions)
+            UpdatesSection(onMessage)
+            AboutSection()
         }
     }
 }

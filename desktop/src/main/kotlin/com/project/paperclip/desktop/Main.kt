@@ -42,6 +42,7 @@ import com.project.paperclip.desktop.security.PrivateItems
 import com.project.paperclip.desktop.sharing.DesktopSharePackage
 import com.project.paperclip.desktop.ui.ArchiveState
 import com.project.paperclip.desktop.ui.ConfirmDialog
+import com.project.paperclip.desktop.ui.DailyUpdatePrompt
 import com.project.paperclip.desktop.ui.FileActions
 import com.project.paperclip.desktop.ui.FilePickers
 import com.project.paperclip.desktop.ui.FolderDialog
@@ -425,6 +426,9 @@ private fun FrameWindowScope.App(window: ComposeWindow, services: AppServices, o
             }
         )
     }
+
+    // First start of the day: a newer version on GitHub is offered
+    DailyUpdatePrompt()
 
     pendingPairing?.let { pending ->
         PairingDialog(pending, onConfirm = { sync.confirmPairing() }, onCancel = { sync.cancelPairing() })
