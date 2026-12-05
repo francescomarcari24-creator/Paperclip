@@ -19,12 +19,15 @@ android {
     }
 
     signingConfigs {
-        // The phone app's shared debug key (see CLAUDE.md, "Signing")
-        getByName("debug") {
-            storeFile = file("../app/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        // The phone app's optional shared debug key (see CLAUDE.md, "Signing")
+        val sharedDebugKeystore = file("../app/debug.keystore")
+        if (sharedDebugKeystore.exists()) {
+            getByName("debug") {
+                storeFile = sharedDebugKeystore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
         }
     }
 
