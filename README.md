@@ -19,11 +19,14 @@ An open source Android app for archiving personal content — links, photos, vid
 
 ## Download
 
-Get the latest APK from [Releases](https://github.com/francescomarcari24-creator/Paperclip/releases/latest) and open it on your phone (allow installing from unknown sources when asked). To update, install the new APK over the old one: your archive is kept.
+From [the latest release](https://github.com/francescomarcari24-creator/Paperclip/releases/latest):
 
-The app can check for new versions itself: **Impostazioni → Aggiornamenti → Verifica aggiornamenti**. It only asks GitHub for the latest release, nothing is sent and nothing is installed automatically.
+- **Android**: `Paperclip-<version>.apk`. Open it on your phone (allow installing from unknown sources when asked). Requires Android 8.0 or later.
+- **Windows**: `Paperclip-<version>-windows-x64.msi` for most PCs, `-windows-arm64.msi` for ARM PCs (Snapdragon). The Windows app syncs with the phone as one more paired device, over the local network or Bluetooth. Its source is on the [`desktop`](https://github.com/francescomarcari24-creator/Paperclip/tree/desktop/desktop) branch.
 
-Requires Android 8.0 or later; the Wear OS companion requires Wear OS 3 or later.
+To update, install the new version over the old one: your archive is kept. Both apps check for updates once a day and from **Impostazioni → Aggiornamenti**: they only ask GitHub for the number of the latest release, nothing about you is sent and nothing is installed automatically.
+
+Paperclip has no account, no ads and no analytics, and never sends your archive to the developer or to third parties (details in **Impostazioni → Informazioni**).
 
 ## Building
 

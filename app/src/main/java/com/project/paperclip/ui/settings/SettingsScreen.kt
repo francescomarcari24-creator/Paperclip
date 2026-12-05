@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.ImportExport
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Rule
@@ -81,7 +82,8 @@ enum class SettingsSection(val title: String) {
     CONTENT("Feed e contenuti"),
     AUTOMATIONS("Automazioni"),
     BACKUP("Backup e ripristino"),
-    IMPORT_EXPORT("Importa ed esporta")
+    IMPORT_EXPORT("Importa ed esporta"),
+    ABOUT("Informazioni")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -186,6 +188,8 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                     ReceivedFilesCard()
                 }
+
+                SettingsSection.ABOUT -> AboutSection()
             }
         }
     }
@@ -207,6 +211,10 @@ private fun SettingsHome(onOpen: (SettingsSection) -> Unit, onOpenP2PSyncClick: 
         SettingsEntry(Icons.Default.ImportExport, "Importa ed esporta", "Google Keep, Pocket, segnalibri, Markdown e file ricevuti") { onOpen(SettingsSection.IMPORT_EXPORT) }
     }
     UpdateCard()
+    Spacer(modifier = Modifier.height(16.dp))
+    SettingsGroup {
+        SettingsEntry(Icons.Default.Info, "Informazioni", "Privacy, licenza, software usato e crediti") { onOpen(SettingsSection.ABOUT) }
+    }
 }
 
 /** A card holding a group of [SettingsEntry] rows, followed by the gap to the next group. */

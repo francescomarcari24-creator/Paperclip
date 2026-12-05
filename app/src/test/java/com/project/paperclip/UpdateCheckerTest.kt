@@ -49,4 +49,12 @@ class UpdateCheckerTest {
         assertNull(UpdateChecker.parseRelease("""{"message":"Not Found"}"""))
         assertNull(UpdateChecker.parseRelease("not json"))
     }
+
+    @Test
+    fun highlightsTakeTheFirstSectionOfTheNotes() {
+        val notes = "## Novità\n\n- Una cosa\n- Un'altra\n\n## Installazione\n\nScarica l'APK"
+        assertEquals("- Una cosa\n- Un'altra", UpdateChecker.highlights(notes))
+        assertEquals("- Solo questo", UpdateChecker.highlights("- Solo questo"))
+        assertEquals("", UpdateChecker.highlights(""))
+    }
 }

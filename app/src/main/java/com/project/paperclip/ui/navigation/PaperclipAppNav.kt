@@ -35,6 +35,7 @@ import com.project.paperclip.ui.feed.FeedScreen
 import com.project.paperclip.ui.foldertag.FolderTagManagerScreen
 import com.project.paperclip.ui.lock.LockScreen
 import com.project.paperclip.ui.selection.ItemTypeSelectionScreen
+import com.project.paperclip.ui.settings.DailyUpdatePrompt
 import com.project.paperclip.ui.settings.SettingsScreen
 import com.project.paperclip.ui.settings.SettingsSection
 import com.project.paperclip.ui.sync.P2PSyncScreen
@@ -145,6 +146,9 @@ fun PaperclipAppNav(
     if (pendingShareImport != null && canOpenItem) {
         ShareImportDialog(uri = pendingShareImport, onDone = onShareImportHandled)
     }
+
+    // First start of the day: a newer version on GitHub is offered, once past the lock screen
+    if (canOpenItem) DailyUpdatePrompt()
 
     // A home screen widget button opens the editor for a new item, once past the lock screen
     LaunchedEffect(pendingAddType, canOpenItem) {

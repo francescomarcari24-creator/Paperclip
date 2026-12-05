@@ -29,6 +29,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,7 +46,7 @@ import kotlinx.coroutines.launch
 
 /**
  * "Aggiornamenti": the installed version, "Verifica aggiornamenti" (GitHub Releases) and the
- * project page. A newer release opens a dialog that leads to its page, where the APK is.
+ * project page. A newer release opens [UpdateDialog], which leads to its page, where the APK is.
  */
 @Composable
 fun UpdateCard() {
@@ -105,33 +106,53 @@ fun UpdateCard() {
         }
     }
 
+    available?.let { release -> UpdateDialog(release, installed, onDismiss = { available = null }) }
+}
+
+/**
+ * The automatic check on the first start of the day ([UpdateChecker.dailyCheck]): shows
+ * [UpdateDialog] when GitHub has a newer version. Put it where the app is past its lock screen.
+ */
+@Composable
+fun DailyUpdatePrompt() {
+    val context = LocalContext.current
+    var available by remember { mutableStateOf<UpdateChecker.Release?>(null) }
+    LaunchedEffect(Unit) { available = UpdateChecker.dailyCheck(context.applicationContext) }
     available?.let { release ->
-        AlertDialog(
-            onDismissRequest = { available = null },
-            icon = { Icon(Icons.Default.SystemUpdate, contentDescription = null) },
-            title = { Text("Aggiornamento disponibile") },
-            text = {
-                Column(modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-                    Text("È disponibile la versione ${release.version} (installata: $installed). Scarica l'APK dalla pagina del progetto e aprilo per installarlo: l'archivio resta com'è.")
-                    if (release.notes.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text("Novità", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(RichText.strip(release.notes), style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    available = null
-                    openPage(context, release.pageUrl)
-                }) { Text("Vai al download") }
-            },
-            dismissButton = {
-                OutlinedButton(onClick = { available = null }) { Text("Più tardi") }
-            }
-        )
+        UpdateDialog(release, remember { UpdateChecker.installedVersion(context) }, onDismiss = { available = null })
     }
+}
+
+/** "Aggiornamento disponibile": what is new, and "Vai al download" to the release page. */
+@Composable
+fun UpdateDialog(release: UpdateChecker.Release, installed: String, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val highlights = remember(release) { RichText.strip(UpdateChecker.highlights(release.notes)) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Default.SystemUpdate, contentDescription = null) },
+        title = { Text("Aggiornamento disponibile") },
+        text = {
+            Column(modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                Text("È disponibile la versione ${release.version} (installata: $installed). Scarica l'APK dalla pagina del progetto e aprilo per installarlo: l'archivio resta com'è.")
+                if (highlights.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("Novità", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(highlights, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                onDismiss()
+                openPage(context, release.pageUrl)
+            }) { Text("Vai al download") }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss) { Text("Più tardi") }
+        }
+    )
 }
 
 private fun openPage(context: Context, url: String) {

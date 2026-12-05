@@ -31,6 +31,33 @@ object UpdateChecker {
     fun installedVersion(context: Context): String =
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0"
 
+    private const val PREFS = "updates"
+    private const val KEY_LAST_AUTO_CHECK_DAY = "last_auto_check_day"
+
+    /**
+     * The automatic check, on the first start of the day (past the lock screen): the update when
+     * there is one, else null. The day counts as checked only once GitHub has answered, so a start
+     * without a connection leaves it to the next one.
+     */
+    suspend fun dailyCheck(context: Context): Release? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val today = java.time.LocalDate.now().toString()
+        if (prefs.getString(KEY_LAST_AUTO_CHECK_DAY, null) == today) return null
+        val result = check(context)
+        if (result !is Result.Failed) prefs.edit().putString(KEY_LAST_AUTO_CHECK_DAY, today).apply()
+        return (result as? Result.UpdateAvailable)?.release
+    }
+
+    /**
+     * What a release says is new, for the dialog: the first section of its notes (up to the next
+     * Markdown heading), without that section's own heading.
+     */
+    fun highlights(notes: String): String {
+        val lines = notes.lines().dropWhile { it.isBlank() }
+        val body = if (lines.firstOrNull()?.trimStart()?.startsWith("#") == true) lines.drop(1) else lines
+        return body.takeWhile { !it.trimStart().startsWith("#") }.joinToString("\n").trim()
+    }
+
     suspend fun check(context: Context): Result = withContext(Dispatchers.IO) {
         val installed = installedVersion(context)
         try {

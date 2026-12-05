@@ -16,9 +16,11 @@ All build types (debug, release, perf) are signed with the debug signing config.
 
 ## Releases and updates
 
-The app is distributed as an APK on GitHub Releases. `update/UpdateChecker.kt` ("Aggiornamenti" card at the bottom of the Settings home, `ui/settings/UpdateCard.kt`) asks the public API for `releases/latest` only when the user taps "Verifica aggiornamenti", compares its tag with the installed `versionName` (`UpdateChecker.isNewer`: dot-separated numbers, a leading `v` and a `-suffix` ignored) and, when newer, shows a dialog leading to the release page. Nothing is downloaded or installed by the app; a 404 (no release yet) counts as up to date.
+The app is distributed as an APK on GitHub Releases. `update/UpdateChecker.kt` ("Aggiornamenti" card at the bottom of the Settings home, `ui/settings/UpdateCard.kt`) asks the public API for `releases/latest` when the user taps "Verifica aggiornamenti" and once a day on its own (`dailyCheck`, from `DailyUpdatePrompt` in `PaperclipAppNav`, past the lock screen; the day counts only once GitHub answered), compares its tag with the installed `versionName` (`UpdateChecker.isNewer`: dot-separated numbers, a leading `v` and a `-suffix` ignored) and, when newer, shows a dialog leading to the release page. Nothing is downloaded or installed by the app; a 404 (no release yet) counts as up to date.
 
-To publish a version: bump `versionCode` and `versionName` in `app/build.gradle.kts`, add it to `CHANGELOG.md`, build `:app:assembleRelease` with the shared `app/debug.keystore` present (otherwise the APK can't install over existing installs), then create the release with tag `v<versionName>` and the APK attached as `Paperclip-<versionName>.apk`. The tag must match `versionName`, or the app keeps offering the update.
+The Windows app (`desktop/`, on the `desktop` branch) does the same in `update/Updates.kt` with the same tag, so both apps share one version number. "Informazioni" (`ui/settings/AboutSection.kt`, below the update card) states the privacy promise and lists the components and their licenses: keep both true when adding a dependency or a network connection.
+
+To publish a version: bump `versionCode` and `versionName` in `app/build.gradle.kts` and `appVersion` in `desktop/build.gradle.kts` (desktop branch), add it to `CHANGELOG.md`, build `:app:assembleRelease` with the shared `app/debug.keystore` present (otherwise the APK can't install over existing installs) and `packageMsi` twice, with an ARM64 and an x64 JDK 21. Then create the release with tag `v<version>` and the assets `Paperclip-<version>.apk`, `Paperclip-<version>-windows-x64.msi`, `Paperclip-<version>-windows-arm64.msi`. The tag must match the versions, or the apps keep offering the update.
 
 ## Architecture
 
