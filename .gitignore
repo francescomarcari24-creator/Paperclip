@@ -14,3 +14,15 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Signing keys: never commit them (see CLAUDE.md, "Signing")
+*.keystore
+*.jks
+keystore.properties
+
+# Machine-specific Android Studio state
+/.idea/deploymentTargetSelector.xml
+/.idea/deviceManager.xml
+/.idea/appInsightsSettings.xml
+/.idea/shelf/
+/.claude/

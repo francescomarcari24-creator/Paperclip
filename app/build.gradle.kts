@@ -19,13 +19,17 @@ android {
     }
 
     signingConfigs {
-        // Shared debug key checked into the (private) repo so every dev machine produces
-        // builds that install over each other without losing data
-        getByName("debug") {
-            storeFile = file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        // Optional shared debug key, kept out of git: when app/debug.keystore exists, every dev
+        // machine that has it produces builds that install over each other without losing data.
+        // Without it the standard per-machine ~/.android/debug.keystore is used.
+        val sharedDebugKeystore = file("debug.keystore")
+        if (sharedDebugKeystore.exists()) {
+            getByName("debug") {
+                storeFile = sharedDebugKeystore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
         }
     }
 
