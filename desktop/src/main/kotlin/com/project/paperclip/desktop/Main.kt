@@ -1,5 +1,11 @@
 package com.project.paperclip.desktop
 
+import com.project.paperclip.util.RichText
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
@@ -112,10 +118,12 @@ fun main(args: Array<String>) {
                 if (request is UiRequest.Reminder) {
                     val item = request.item
                     notifiedItem = item.id
+                    // Title and description of the item; a private one says nothing of itself
                     trayState.sendNotification(
                         Notification(
-                            "Promemoria",
-                            if (item.isPrivate) "Elemento privato" else item.title.ifBlank { "Elemento" },
+                            if (item.isPrivate) "Promemoria privato" else item.title.ifBlank { "Promemoria" },
+                            if (item.isPrivate) "Apri Paperclip per vederlo"
+                            else item.description?.takeIf { it.isNotBlank() }?.let(RichText::strip) ?: "Promemoria da Paperclip",
                             Notification.Type.Info
                         )
                     )
@@ -414,7 +422,16 @@ private fun FrameWindowScope.App(window: ComposeWindow, services: AppServices, o
         AlertDialog(
             onDismissRequest = { dueReminder = null },
             title = { Text("Promemoria") },
-            text = { Text(if (item.isPrivate && !PrivateItems.unlocked.value) "Elemento privato" else item.title.ifBlank { "Elemento" }) },
+            text = {
+                if (item.isPrivate && !PrivateItems.unlocked.value) Text("Elemento privato")
+                else Column {
+                    Text(item.title.ifBlank { "Elemento" }, style = MaterialTheme.typography.titleMedium)
+                    item.description?.takeIf { it.isNotBlank() }?.let {
+                        Spacer(Modifier.height(8.dp))
+                        Text(RichText.strip(it), maxLines = 8, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            },
             confirmButton = { TextButton(onClick = { dueReminder = null; state.open(item.id) }) { Text("Apri") } },
             dismissButton = {
                 Row {

@@ -1,5 +1,8 @@
 package com.project.paperclip.desktop.ui
 
+import com.project.paperclip.desktop.reminder.ReminderTimes
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +24,8 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.NotificationAdd
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -105,6 +110,10 @@ fun EditorPane(
     val tagIds = remember(itemId) { mutableStateListOf<Long>() }
     var pinned by remember(itemId) { mutableStateOf(false) }
     var private by remember(itemId) { mutableStateOf(false) }
+    // Reminder set with the item (phone: "Promemoria" row in the editor), saved with it
+    var reminderMinutes by remember(itemId) { mutableStateOf<Int?>(null) }
+    var reminderDays by remember(itemId) { mutableStateOf(0) }
+    var reminderOpen by remember(itemId) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var duplicate by remember { mutableStateOf<ArchiveItem?>(null) }
     val titleFocus = remember { FocusRequester() }
@@ -128,6 +137,8 @@ fun EditorPane(
         tagIds += details.tags.map { it.id }
         pinned = item.isPinned
         private = item.isPrivate
+        reminderMinutes = item.reminderMinutes
+        reminderDays = item.reminderDays
         loaded = true
     }
 
@@ -179,6 +190,8 @@ fun EditorPane(
             folderId = folderId,
             isPinned = pinned,
             isPrivate = private,
+            reminderMinutes = reminderMinutes,
+            reminderDays = if (reminderMinutes == null) 0 else reminderDays,
             updatedAt = now,
         )
         val id = repository.saveItemWithTags(item, tagIds.toList())
@@ -288,7 +301,49 @@ fun EditorPane(
                 }
                 Switch(checked = private, onCheckedChange = { private = it })
             }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().clickable { reminderOpen = true }.padding(vertical = 4.dp)
+            ) {
+                val minutes = reminderMinutes
+                Icon(
+                    if (minutes != null) Icons.Outlined.NotificationsActive else Icons.Outlined.NotificationAdd,
+                    contentDescription = null,
+                    tint = if (minutes != null) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Promemoria")
+                    Text(
+                        if (minutes != null) ReminderTimes.describe(minutes, reminderDays)
+                        else "Nessuno: clicca per ricevere una notifica con titolo e descrizione",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (minutes != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
+    }
+
+    if (reminderOpen) {
+        ReminderDialog(
+            initialMinutes = reminderMinutes,
+            initialDays = reminderDays,
+            onConfirm = { minutes, days ->
+                reminderOpen = false
+                reminderMinutes = minutes
+                reminderDays = days
+            },
+            onRemove = reminderMinutes?.let {
+                {
+                    reminderOpen = false
+                    reminderMinutes = null
+                    reminderDays = 0
+                }
+            },
+            onDismiss = { reminderOpen = false }
+        )
     }
 
     duplicate?.let { existing ->

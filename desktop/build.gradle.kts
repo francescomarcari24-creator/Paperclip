@@ -126,7 +126,7 @@ val packagingJdk: File = File(System.getProperty("java.home"))
         .get().metadata.installationPath.asFile
 
 /** The app's version: the installer's, and the one "Verifica aggiornamenti" compares with GitHub's latest release (tag v<version>). */
-val appVersion = "1.2.0"
+val appVersion = "1.3.0"
 
 compose.desktop {
     application {
