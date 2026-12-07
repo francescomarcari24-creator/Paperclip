@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0
+
+- Promemoria già durante la creazione di un elemento: la riga "Promemoria" nell'editor imposta ora e giorni, e la sveglia parte al salvataggio (anche modificando un elemento esistente).
+- La notifica del promemoria riporta titolo e descrizione dell'elemento; con il blocco dell'archivio attivo mostra solo che è arrivato un promemoria, anche sull'orologio.
+
 ## 1.2.0
 
 - Controllo automatico degli aggiornamenti al primo avvio della giornata: se su GitHub c'è una versione più recente, un messaggio porta alla pagina per scaricarla.
