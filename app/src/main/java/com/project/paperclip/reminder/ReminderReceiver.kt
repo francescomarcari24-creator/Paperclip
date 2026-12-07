@@ -18,10 +18,12 @@ import com.project.paperclip.R
 import com.project.paperclip.data.local.PaperclipDatabase
 import com.project.paperclip.data.model.ArchiveItem
 import com.project.paperclip.data.repository.ArchiveRepository
+import com.project.paperclip.security.SecurityPreferences
 import com.project.paperclip.ui.MainActivity
 import com.project.paperclip.util.RichText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Fired by the alarm of an item's reminder: shows the notification and schedules the next one. */
@@ -37,13 +39,15 @@ class ReminderReceiver : BroadcastReceiver() {
                 // Deleted or trashed item, or reminder removed in the meantime: nothing to show
                 val item = repository.getItemWithDetailsById(itemId)?.item ?: return@launch
                 if (item.deletedAt != null) return@launch
+                // The archive behind the app lock: the notification says nothing of the item
+                val archiveLocked = SecurityPreferences(context).isLockEnabledFlow.first()
                 // Snoozed from the notification: shown again, even if the one-off reminder is spent
                 if (intent.action == ReminderScheduler.ACTION_SNOOZED) {
-                    showNotification(context, item)
+                    showNotification(context, item, archiveLocked)
                     return@launch
                 }
                 if (item.reminderMinutes == null) return@launch
-                showNotification(context, item)
+                showNotification(context, item, archiveLocked)
                 if (item.reminderDays == 0) {
                     // One-off reminder: done, like an alarm clock that turns itself off
                     repository.updateItem(item.copy(reminderMinutes = null))
@@ -56,7 +60,11 @@ class ReminderReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun showNotification(context: Context, item: ArchiveItem) {
+    /**
+     * The item's title and description; only that a reminder fired when the item is private or
+     * [archiveLocked]: notifications also reach the watch and show with the phone unlocked.
+     */
+    private fun showNotification(context: Context, item: ArchiveItem, archiveLocked: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
@@ -76,9 +84,12 @@ class ReminderReceiver : BroadcastReceiver() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        // A private item says nothing of itself: notifications also reach the watch and the lock screen
-        val title = if (item.isPrivate) "Promemoria privato" else item.title.ifBlank { "Promemoria" }
-        val text = if (item.isPrivate) "Apri Paperclip per vederlo"
+        val title = when {
+            item.isPrivate -> "Promemoria privato"
+            archiveLocked -> "Promemoria Paperclip"
+            else -> item.title.ifBlank { "Promemoria" }
+        }
+        val text = if (item.isPrivate || archiveLocked) "Apri Paperclip per vederlo"
             else item.description?.takeIf { it.isNotBlank() }?.let(RichText::strip) ?: "Promemoria da Paperclip"
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)

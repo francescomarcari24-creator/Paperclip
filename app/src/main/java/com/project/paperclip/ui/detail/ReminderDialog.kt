@@ -1,5 +1,13 @@
 package com.project.paperclip.ui.detail
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,11 +31,15 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -97,6 +109,60 @@ fun ReminderDialog(
             }
         }
     )
+}
+
+/**
+ * What to call once a reminder is set: asks for the notification permission (Android 13+),
+ * then offers "Sveglie e promemoria" when exact alarms aren't allowed (the reminder would still
+ * fire, only some minutes late). Shows its own dialog; used by the detail screen and the editor.
+ */
+@Composable
+fun rememberReminderPermissionCheck(): () -> Unit {
+    val context = LocalContext.current
+    val reminderScheduler = remember { ReminderScheduler(context) }
+    var showExactAlarmDialog by remember { mutableStateOf(false) }
+    fun checkExactAlarms() {
+        if (!reminderScheduler.canScheduleExact()) showExactAlarmDialog = true
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            Toast.makeText(context, "Notifiche disattivate: il promemoria non verrà mostrato", Toast.LENGTH_LONG).show()
+        }
+        checkExactAlarms()
+    }
+
+    if (showExactAlarmDialog && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        AlertDialog(
+            onDismissRequest = { showExactAlarmDialog = false },
+            title = { Text("Orario preciso") },
+            text = {
+                Text("Per ricevere il promemoria esattamente all'orario scelto, consenti a Paperclip \"Sveglie e promemoria\". Altrimenti potrebbe arrivare con qualche minuto di ritardo.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showExactAlarmDialog = false
+                    context.startActivity(
+                        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, "package:${context.packageName}".toUri())
+                    )
+                }) { Text("Apri impostazioni") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExactAlarmDialog = false }) { Text("Non ora") }
+            }
+        )
+    }
+
+    return {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            checkExactAlarms()
+        }
+    }
 }
 
 @Composable

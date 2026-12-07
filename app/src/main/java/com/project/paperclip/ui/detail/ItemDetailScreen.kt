@@ -107,8 +107,6 @@ import com.project.paperclip.ui.pdf.openPdfExternally
 import com.project.paperclip.util.PdfPageDecoder
 import android.Manifest
 import android.content.pm.PackageManager
-import android.os.Build
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -232,20 +230,7 @@ fun ItemDetailScreen(
     }
 
     var showReminderDialog by remember { mutableStateOf(false) }
-    var showExactAlarmDialog by remember { mutableStateOf(false) }
-    val reminderScheduler = remember { ReminderScheduler(context) }
-    // Without exact alarms the reminder still fires, only some minutes late: offer to allow them
-    fun checkExactAlarms() {
-        if (!reminderScheduler.canScheduleExact()) showExactAlarmDialog = true
-    }
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (!granted) {
-            Toast.makeText(context, "Notifiche disattivate: il promemoria non verrà mostrato", Toast.LENGTH_LONG).show()
-        }
-        checkExactAlarms()
-    }
+    val checkReminderPermissions = rememberReminderPermissionCheck()
 
     if (showReminderDialog && currentItem != null) {
         ReminderDialog(
@@ -259,13 +244,7 @@ fun ItemDetailScreen(
                     "Promemoria: ${ReminderScheduler.describe(minutes, days).replaceFirstChar { it.lowercase() }}",
                     Toast.LENGTH_SHORT
                 ).show()
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                } else {
-                    checkExactAlarms()
-                }
+                checkReminderPermissions()
             },
             onRemove = if (currentItem.reminderMinutes != null) {
                 {
@@ -275,27 +254,6 @@ fun ItemDetailScreen(
                 }
             } else null,
             onDismiss = { showReminderDialog = false }
-        )
-    }
-
-    if (showExactAlarmDialog && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        AlertDialog(
-            onDismissRequest = { showExactAlarmDialog = false },
-            title = { Text("Orario preciso") },
-            text = {
-                Text("Per ricevere il promemoria esattamente all'orario scelto, consenti a Paperclip \"Sveglie e promemoria\". Altrimenti potrebbe arrivare con qualche minuto di ritardo.")
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showExactAlarmDialog = false
-                    context.startActivity(
-                        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, "package:${context.packageName}".toUri())
-                    )
-                }) { Text("Apri impostazioni") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showExactAlarmDialog = false }) { Text("Non ora") }
-            }
         )
     }
 

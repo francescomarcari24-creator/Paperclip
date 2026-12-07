@@ -85,6 +85,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsNone
 import com.project.paperclip.security.PrivateItems
 import com.project.paperclip.ui.scan.rememberDocumentScanner
 import androidx.compose.material.icons.filled.DocumentScanner
@@ -135,6 +137,9 @@ import com.project.paperclip.ui.components.readableWidth
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import com.project.paperclip.util.RichText
+import com.project.paperclip.reminder.ReminderScheduler
+import com.project.paperclip.ui.detail.ReminderDialog
+import com.project.paperclip.ui.detail.rememberReminderPermissionCheck
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -168,6 +173,30 @@ fun AddEditItemScreen(
     val isSaving by viewModel.isSaving.collectAsState()
     val duplicateLink by viewModel.duplicateLink.collectAsState()
     val isPrivate by viewModel.isPrivate.collectAsState()
+    val reminderMinutes by viewModel.reminderMinutes.collectAsState()
+    val reminderDays by viewModel.reminderDays.collectAsState()
+
+    // The reminder is set with the item: it is saved and scheduled when the item is
+    var showReminderDialog by remember { mutableStateOf(false) }
+    val checkReminderPermissions = rememberReminderPermissionCheck()
+    if (showReminderDialog) {
+        ReminderDialog(
+            initialMinutes = reminderMinutes,
+            initialDays = reminderDays,
+            onConfirm = { minutes, days ->
+                showReminderDialog = false
+                viewModel.setReminder(minutes, days)
+                checkReminderPermissions()
+            },
+            onRemove = if (reminderMinutes != null) {
+                {
+                    showReminderDialog = false
+                    viewModel.setReminder(null, 0)
+                }
+            } else null,
+            onDismiss = { showReminderDialog = false }
+        )
+    }
 
     var showAddChecklistDialog by remember { mutableStateOf(false) }
     var editingChecklistItem by remember { mutableStateOf<ChecklistItem?>(null) }
@@ -951,6 +980,14 @@ fun AddEditItemScreen(
                 onCheckedChange = { viewModel.isPrivate.value = it }
             )
 
+            Spacer(modifier = Modifier.height(8.dp))
+
+            ReminderRow(
+                minutes = reminderMinutes,
+                days = reminderDays,
+                onClick = { showReminderDialog = true }
+            )
+
             Spacer(modifier = Modifier.height(16.dp))
 
             // Folder Selection Dropdown
@@ -1207,6 +1244,43 @@ private const val PDF_MIME_TYPE = "application/pdf"
 
 /** Audio formats for the file picker; OGG and FLAC are sometimes labelled as application types by providers. */
 private val AUDIO_MIME_TYPES = arrayOf("audio/*", "application/ogg", "application/x-flac", "application/flac")
+
+/**
+ * "Promemoria": the reminder set while creating or editing the item, saved with it. The
+ * notification shows the item's title and description, unless the archive is locked.
+ */
+@Composable
+private fun ReminderRow(minutes: Int?, days: Int, onClick: () -> Unit) {
+    val isSet = minutes != null
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                if (isSet) Icons.Default.NotificationsActive else Icons.Default.NotificationsNone,
+                contentDescription = null,
+                tint = if (isSet) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Promemoria", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = if (minutes != null) ReminderScheduler.describe(minutes, days)
+                        else "Nessuno: tocca per ricevere una notifica con titolo e descrizione",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isSet) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
 
 /** "Privato": the item shows only after the device's screen lock (`PrivateItems`). */
 @Composable

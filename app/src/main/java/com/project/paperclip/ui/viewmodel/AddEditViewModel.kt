@@ -13,6 +13,7 @@ import com.project.paperclip.data.model.ChecklistItem
 import com.project.paperclip.data.model.ItemType
 import com.project.paperclip.data.model.Tag
 import com.project.paperclip.data.repository.ArchiveRepository
+import com.project.paperclip.reminder.ReminderScheduler
 import com.project.paperclip.ui.drawing.DrawingState
 import com.project.paperclip.util.AudioPlayerManager
 import com.project.paperclip.util.AudioRecorderManager
@@ -28,7 +29,8 @@ class AddEditViewModel(
     private val repository: ArchiveRepository,
     private val fileStorageManager: FileStorageManager,
     val audioRecorderManager: AudioRecorderManager,
-    val audioPlayerManager: AudioPlayerManager
+    val audioPlayerManager: AudioPlayerManager,
+    private val reminderScheduler: ReminderScheduler
 ) : ViewModel() {
 
     val title = MutableStateFlow("")
@@ -42,6 +44,9 @@ class AddEditViewModel(
     val audioDurationMs = MutableStateFlow<Long?>(null)
     /** Behind the screen lock even in the unlocked app (`PrivateItems`). */
     val isPrivate = MutableStateFlow(false)
+    /** Time of day of the reminder (null: none) and its weekdays, as on [ArchiveItem]; scheduled on save. */
+    val reminderMinutes = MutableStateFlow<Int?>(null)
+    val reminderDays = MutableStateFlow(0)
 
     /** Strokes of the drawing editor, kept here so they survive rotation. */
     val drawingState = DrawingState()
@@ -69,6 +74,8 @@ class AddEditViewModel(
         checklistItems.value = emptyList()
         audioDurationMs.value = null
         isPrivate.value = false
+        reminderMinutes.value = null
+        reminderDays.value = 0
         isLoading.value = false
         isSaving.value = false
         duplicateLink.value = null
@@ -94,6 +101,8 @@ class AddEditViewModel(
             selectedTagIds.value = itemWithDetails.tags.map { it.id }
             audioDurationMs.value = item.audioDurationMs
             isPrivate.value = item.isPrivate
+            reminderMinutes.value = item.reminderMinutes
+            reminderDays.value = item.reminderDays
             checklistItems.value = Converters().toChecklistItems(item.checklistJson)
         }
     }
@@ -247,6 +256,12 @@ class AddEditViewModel(
         checklistItems.update { list -> list.map { if (it.id == id) it.copy(text = newText.trim()) else it } }
     }
 
+    /** Sets the reminder ([minutes] null: removes it); it is saved and scheduled with the item. */
+    fun setReminder(minutes: Int?, days: Int) {
+        reminderMinutes.value = minutes
+        reminderDays.value = if (minutes == null) 0 else days
+    }
+
     fun toggleTagSelection(tagId: Long) {
         selectedTagIds.update { if (tagId in it) it - tagId else it + tagId }
     }
@@ -305,16 +320,20 @@ class AddEditViewModel(
                 // Another page or document is something new to read
                 readAt = base.readAt.takeIf { contentUrl.value == base.contentUrl },
                 isPrivate = isPrivate.value,
+                reminderMinutes = reminderMinutes.value,
+                reminderDays = reminderDays.value,
                 updatedAt = now
             )
 
-            repository.saveItemWithTags(item, selectedTagIds.value)
+            val savedId = repository.saveItemWithTags(item, selectedTagIds.value)
+            // A new item has its id only now; a removed reminder cancels the alarm
+            reminderScheduler.schedule(item.copy(id = savedId))
             // An edited drawing or a photo drawn on is a new file: the previous one is no longer referenced
             val previousPath = originalItem?.contentUrl
             if ((type == ItemType.DRAWING || type == ItemType.PHOTO) && previousPath != null && previousPath != item.contentUrl) {
                 fileStorageManager.deleteFile(previousPath)
             }
-            originalItem = item
+            originalItem = item.copy(id = savedId)
             // The screen resets the state once its exit animation is over
             onSaved()
         }
@@ -324,11 +343,12 @@ class AddEditViewModel(
         private val repository: ArchiveRepository,
         private val fileStorageManager: FileStorageManager,
         private val audioRecorderManager: AudioRecorderManager,
-        private val audioPlayerManager: AudioPlayerManager
+        private val audioPlayerManager: AudioPlayerManager,
+        private val reminderScheduler: ReminderScheduler
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return AddEditViewModel(repository, fileStorageManager, audioRecorderManager, audioPlayerManager) as T
+            return AddEditViewModel(repository, fileStorageManager, audioRecorderManager, audioPlayerManager, reminderScheduler) as T
         }
     }
 

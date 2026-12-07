@@ -74,7 +74,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private val addEditViewModel: AddEditViewModel by viewModels {
-        AddEditViewModel.Factory(repository, fileStorageManager, audioRecorderManager, audioPlayerManager)
+        AddEditViewModel.Factory(repository, fileStorageManager, audioRecorderManager, audioPlayerManager, reminderScheduler)
     }
 
     // Export Launcher
