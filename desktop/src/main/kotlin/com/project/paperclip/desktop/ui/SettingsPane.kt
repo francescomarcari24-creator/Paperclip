@@ -83,6 +83,7 @@ fun SettingsPane(
             BackupSection(services, actions, onMessage)
             ExportSection(actions)
             UpdatesSection(onMessage)
+            ChangelogSection()
             AboutSection()
         }
     }

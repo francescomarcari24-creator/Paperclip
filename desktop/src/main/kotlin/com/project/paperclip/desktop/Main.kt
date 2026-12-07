@@ -49,6 +49,8 @@ import com.project.paperclip.desktop.sharing.DesktopSharePackage
 import com.project.paperclip.desktop.ui.ArchiveState
 import com.project.paperclip.desktop.ui.ConfirmDialog
 import com.project.paperclip.desktop.ui.DailyUpdatePrompt
+import com.project.paperclip.desktop.ui.Guide
+import com.project.paperclip.desktop.ui.GuideHost
 import com.project.paperclip.desktop.ui.FileActions
 import com.project.paperclip.desktop.ui.FilePickers
 import com.project.paperclip.desktop.ui.FolderDialog
@@ -81,6 +83,8 @@ import com.project.paperclip.desktop.ui.AppIcon
 fun main(args: Array<String>) {
     // Opened again (a .paperclip file, the Start menu): the running Paperclip takes it
     if (!SingleInstance.claim(args)) return
+    // Before the services open (and create) the archive: guide after a new install, news after an update
+    Guide.onAppStart(archiveExisted = File(DesktopStorage.dataDir, "paperclip.db").exists())
     // Folder pickers (Swing) look like Windows' own dialogs
     runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
     val services = AppServices()
@@ -446,6 +450,9 @@ private fun FrameWindowScope.App(window: ComposeWindow, services: AppServices, o
 
     // First start of the day: a newer version on GitHub is offered
     DailyUpdatePrompt()
+
+    // New install: the guide (later from Settings → Novità); after an update: the news
+    GuideHost()
 
     pendingPairing?.let { pending ->
         PairingDialog(pending, onConfirm = { sync.confirmPairing() }, onCancel = { sync.cancelPairing() })

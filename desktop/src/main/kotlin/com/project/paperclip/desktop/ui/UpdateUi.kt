@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.project.paperclip.desktop.update.Updates
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** "Aggiornamenti" in Settings: the installed version, "Verifica aggiornamenti" and the project page. */
@@ -74,7 +75,14 @@ fun UpdatesSection(onMessage: (String) -> Unit) {
 @Composable
 fun DailyUpdatePrompt() {
     var available by remember { mutableStateOf<Updates.Release?>(null) }
-    LaunchedEffect(Unit) { available = Updates.dailyCheck() }
+    // Paperclip often stays open in the notification area for days: look again every hour, and
+    // dailyCheck asks GitHub once a day (the dialog waits in the window until it is shown)
+    LaunchedEffect(Unit) {
+        while (true) {
+            Updates.dailyCheck()?.let { available = it }
+            delay(60 * 60 * 1000L)
+        }
+    }
     available?.let { release -> UpdateDialog(release, onDismiss = { available = null }) }
 }
 

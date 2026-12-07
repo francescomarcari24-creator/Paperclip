@@ -47,10 +47,20 @@ val syncPhoneSources = tasks.register<Sync>("syncPhoneSources") {
     into(layout.buildDirectory.dir("phoneSources"))
 }
 
+/**
+ * The project's CHANGELOG.md (shared with the phone; take it from main), as a classpath resource
+ * for Settings → "Novità" (`ui/ChangelogUi`).
+ */
+val changelogResource = tasks.register<Sync>("changelogResource") {
+    from("../CHANGELOG.md")
+    into(layout.buildDirectory.dir("changelogResource"))
+}
+
 kotlin {
     jvmToolchain(17)
     sourceSets.main {
         kotlin.srcDir(syncPhoneSources)
+        resources.srcDir(changelogResource)
     }
 }
 
@@ -126,7 +136,7 @@ val packagingJdk: File = File(System.getProperty("java.home"))
         .get().metadata.installationPath.asFile
 
 /** The app's version: the installer's, and the one "Verifica aggiornamenti" compares with GitHub's latest release (tag v<version>). */
-val appVersion = "1.3.0"
+val appVersion = "1.4.0"
 
 compose.desktop {
     application {
