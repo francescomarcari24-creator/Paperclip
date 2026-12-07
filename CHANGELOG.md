@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0
+
+- Guida all'app al primo avvio: alcune pagine spiegano come salvare, organizzare, leggere, proteggere e sincronizzare l'archivio. Si può rivedere da Impostazioni → Guida all'app.
+- Impostazioni → Novità: l'elenco delle modifiche di ogni versione, con quella installata evidenziata.
+- Il controllo degli aggiornamenti su GitHub avviene alla prima apertura di ogni giorno anche quando l'app era rimasta aperta in sottofondo dal giorno prima.
+
 ## 1.3.0
 
 - Promemoria già durante la creazione di un elemento: la riga "Promemoria" nell'editor imposta ora e giorni, e la sveglia parte al salvataggio (anche modificando un elemento esistente).

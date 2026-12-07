@@ -34,6 +34,10 @@ import com.project.paperclip.ui.detail.ItemDetailScreen
 import com.project.paperclip.ui.feed.FeedScreen
 import com.project.paperclip.ui.foldertag.FolderTagManagerScreen
 import com.project.paperclip.ui.lock.LockScreen
+import com.project.paperclip.ui.onboarding.OnboardingScreen
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.remember
+import com.project.paperclip.data.local.UiPreferences
 import com.project.paperclip.ui.selection.ItemTypeSelectionScreen
 import com.project.paperclip.ui.settings.DailyUpdatePrompt
 import com.project.paperclip.ui.settings.SettingsScreen
@@ -68,6 +72,7 @@ object Destinations {
     const val RULES = "rules"
     const val RSS = "rss"
     const val SHARE_FOLDER = "share_folder/{folderId}"
+    const val GUIDE = "guide"
 
     fun detailRoute(itemId: Long) = "detail/$itemId"
     fun shareFolderRoute(folderId: Long) = "share_folder/$folderId"
@@ -149,6 +154,16 @@ fun PaperclipAppNav(
 
     // First start of the day: a newer version on GitHub is offered, once past the lock screen
     if (canOpenItem) DailyUpdatePrompt()
+
+    // First start: the guide to the app, once, past the lock screen (later from the settings)
+    val context = LocalContext.current
+    val uiPreferences = remember { UiPreferences(context.applicationContext) }
+    LaunchedEffect(canOpenItem) {
+        if (!canOpenItem || uiPreferences.onboardingSeenFlow.first()) return@LaunchedEffect
+        uiPreferences.setOnboardingSeen()
+        navController.currentBackStackEntryFlow.first { it.destination.route != Destinations.LOCK }
+        navController.navigate(Destinations.GUIDE) { launchSingleTop = true }
+    }
 
     // A home screen widget button opens the editor for a new item, once past the lock screen
     LaunchedEffect(pendingAddType, canOpenItem) {
@@ -390,9 +405,14 @@ fun PaperclipAppNav(
                 onOpenHighlightsClick = { navController.navigate(Destinations.HIGHLIGHTS) },
                 onOpenRulesClick = { navController.navigate(Destinations.RULES) },
                 onOpenRssClick = { navController.navigate(Destinations.RSS) },
+                onOpenGuideClick = { navController.navigate(Destinations.GUIDE) },
                 resurfaceSettings = resurfaceSettings,
                 onResurfaceSettingsChange = mainViewModel::setResurfaceSettings
             )
+        }
+
+        composable(Destinations.GUIDE) {
+            OnboardingScreen(onDone = { navController.popBackStack() })
         }
 
         composable(Destinations.RSS) {

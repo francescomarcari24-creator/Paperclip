@@ -51,6 +51,18 @@ class UiPreferences(private val context: Context) {
         val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         val KEY_ACCENT_COLOR = stringPreferencesKey("accent_color")
         val KEY_SORT_ORDER = stringPreferencesKey("sort_order")
+        val KEY_ONBOARDING_SEEN = booleanPreferencesKey("onboarding_seen")
+    }
+
+    /** Whether the first-start guide (`OnboardingScreen`) was already shown. */
+    val onboardingSeenFlow: Flow<Boolean> = context.uiDataStore.data.map { prefs ->
+        prefs[KEY_ONBOARDING_SEEN] ?: false
+    }
+
+    suspend fun setOnboardingSeen() {
+        context.uiDataStore.edit { prefs ->
+            prefs[KEY_ONBOARDING_SEEN] = true
+        }
     }
 
     val sortOrderFlow: Flow<SortOrder> = context.uiDataStore.data.map { prefs ->

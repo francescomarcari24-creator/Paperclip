@@ -25,6 +25,8 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.ImportExport
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.NewReleases
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Rule
@@ -83,7 +85,8 @@ enum class SettingsSection(val title: String) {
     AUTOMATIONS("Automazioni"),
     BACKUP("Backup e ripristino"),
     IMPORT_EXPORT("Importa ed esporta"),
-    ABOUT("Informazioni")
+    ABOUT("Informazioni"),
+    CHANGELOG("Novità")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -105,6 +108,7 @@ fun SettingsScreen(
     onOpenHighlightsClick: () -> Unit,
     onOpenRulesClick: () -> Unit,
     onOpenRssClick: () -> Unit,
+    onOpenGuideClick: () -> Unit,
     resurfaceSettings: ResurfaceSettings,
     onResurfaceSettingsChange: (ResurfaceSettings) -> Unit
 ) {
@@ -129,7 +133,7 @@ fun SettingsScreen(
                 .padding(16.dp)
         ) {
             when (section) {
-                null -> SettingsHome(onOpen = onOpenSection, onOpenP2PSyncClick = onOpenP2PSyncClick)
+                null -> SettingsHome(onOpen = onOpenSection, onOpenP2PSyncClick = onOpenP2PSyncClick, onOpenGuideClick = onOpenGuideClick)
 
                 SettingsSection.APPEARANCE -> AppearanceCard(themeMode, onThemeModeChange, accentColor, onAccentColorChange)
 
@@ -190,13 +194,15 @@ fun SettingsScreen(
                 }
 
                 SettingsSection.ABOUT -> AboutSection()
+
+                SettingsSection.CHANGELOG -> ChangelogSection()
             }
         }
     }
 }
 
 @Composable
-private fun SettingsHome(onOpen: (SettingsSection) -> Unit, onOpenP2PSyncClick: () -> Unit) {
+private fun SettingsHome(onOpen: (SettingsSection) -> Unit, onOpenP2PSyncClick: () -> Unit, onOpenGuideClick: () -> Unit) {
     SettingsGroup {
         SettingsEntry(Icons.Default.Palette, "Aspetto", "Tema e colore dell'app") { onOpen(SettingsSection.APPEARANCE) }
         SettingsEntry(Icons.Default.Lock, "Sicurezza e privacy", "PIN, blocco automatico e biometria") { onOpen(SettingsSection.SECURITY) }
@@ -213,6 +219,8 @@ private fun SettingsHome(onOpen: (SettingsSection) -> Unit, onOpenP2PSyncClick: 
     UpdateCard()
     Spacer(modifier = Modifier.height(16.dp))
     SettingsGroup {
+        SettingsEntry(Icons.Default.NewReleases, "Novità", "Cosa è cambiato in ogni versione") { onOpen(SettingsSection.CHANGELOG) }
+        SettingsEntry(Icons.Default.School, "Guida all'app", "Come si usa Paperclip e cosa sa fare", onOpenGuideClick)
         SettingsEntry(Icons.Default.Info, "Informazioni", "Privacy, licenza, software usato e crediti") { onOpen(SettingsSection.ABOUT) }
     }
 }

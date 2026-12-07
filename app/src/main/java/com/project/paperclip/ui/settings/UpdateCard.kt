@@ -1,5 +1,8 @@
 package com.project.paperclip.ui.settings
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -110,14 +113,21 @@ fun UpdateCard() {
 }
 
 /**
- * The automatic check on the first start of the day ([UpdateChecker.dailyCheck]): shows
+ * The automatic check on the first opening of the day ([UpdateChecker.dailyCheck]): shows
  * [UpdateDialog] when GitHub has a newer version. Put it where the app is past its lock screen.
+ * It runs every time the app comes back on screen, not only when the process starts: a process
+ * kept in memory overnight would otherwise skip the next day. `dailyCheck` asks once a day.
  */
 @Composable
 fun DailyUpdatePrompt() {
     val context = LocalContext.current
     var available by remember { mutableStateOf<UpdateChecker.Release?>(null) }
-    LaunchedEffect(Unit) { available = UpdateChecker.dailyCheck(context.applicationContext) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            UpdateChecker.dailyCheck(context.applicationContext)?.let { available = it }
+        }
+    }
     available?.let { release ->
         UpdateDialog(release, remember { UpdateChecker.installedVersion(context) }, onDismiss = { available = null })
     }
