@@ -51,17 +51,15 @@ class UiPreferences(private val context: Context) {
         val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         val KEY_ACCENT_COLOR = stringPreferencesKey("accent_color")
         val KEY_SORT_ORDER = stringPreferencesKey("sort_order")
-        val KEY_ONBOARDING_SEEN = booleanPreferencesKey("onboarding_seen")
+        val KEY_LAST_SEEN_VERSION = stringPreferencesKey("last_seen_version")
     }
 
-    /** Whether the first-start guide (`OnboardingScreen`) was already shown. */
-    val onboardingSeenFlow: Flow<Boolean> = context.uiDataStore.data.map { prefs ->
-        prefs[KEY_ONBOARDING_SEEN] ?: false
-    }
+    /** The version that last opened past the lock screen: tells a new install or an update (`Welcome`). */
+    val lastSeenVersionFlow: Flow<String?> = context.uiDataStore.data.map { prefs -> prefs[KEY_LAST_SEEN_VERSION] }
 
-    suspend fun setOnboardingSeen() {
+    suspend fun setLastSeenVersion(version: String) {
         context.uiDataStore.edit { prefs ->
-            prefs[KEY_ONBOARDING_SEEN] = true
+            prefs[KEY_LAST_SEEN_VERSION] = version
         }
     }
 

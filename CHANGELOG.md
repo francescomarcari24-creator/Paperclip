@@ -2,9 +2,11 @@
 
 ## 1.4.0
 
-- Guida all'app al primo avvio: alcune pagine spiegano come salvare, organizzare, leggere, proteggere e sincronizzare l'archivio. Si può rivedere da Impostazioni → Guida all'app.
+- Guida all'app al primo avvio dopo l'installazione: alcune pagine spiegano come salvare, organizzare, leggere, proteggere e sincronizzare l'archivio. Per qualsiasi dubbio si riapre da Impostazioni → Guida all'app (sul PC: Impostazioni → Novità).
+- Dopo ogni aggiornamento, al primo avvio, una finestra mostra le novità della nuova versione.
 - Impostazioni → Novità: l'elenco delle modifiche di ogni versione, con quella installata evidenziata.
 - Il controllo degli aggiornamenti su GitHub avviene alla prima apertura di ogni giorno anche quando l'app era rimasta aperta in sottofondo dal giorno prima.
+- App Windows: guida, novità dopo l'aggiornamento e Novità nelle impostazioni, come sul telefono.
 
 ## 1.3.0
 

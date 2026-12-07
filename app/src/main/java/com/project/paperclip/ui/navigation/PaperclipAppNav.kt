@@ -35,6 +35,13 @@ import com.project.paperclip.ui.feed.FeedScreen
 import com.project.paperclip.ui.foldertag.FolderTagManagerScreen
 import com.project.paperclip.ui.lock.LockScreen
 import com.project.paperclip.ui.onboarding.OnboardingScreen
+import com.project.paperclip.ui.onboarding.NewsDialog
+import com.project.paperclip.ui.onboarding.Welcome
+import com.project.paperclip.ui.settings.Changelog
+import com.project.paperclip.ui.settings.ChangelogVersion
+import com.project.paperclip.update.UpdateChecker
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.remember
 import com.project.paperclip.data.local.UiPreferences
@@ -155,14 +162,31 @@ fun PaperclipAppNav(
     // First start of the day: a newer version on GitHub is offered, once past the lock screen
     if (canOpenItem) DailyUpdatePrompt()
 
-    // First start: the guide to the app, once, past the lock screen (later from the settings)
+    // Past the lock screen: the guide after a new install (later from the settings), the news
+    // after an update
     val context = LocalContext.current
     val uiPreferences = remember { UiPreferences(context.applicationContext) }
+    var news by remember { mutableStateOf<List<ChangelogVersion>>(emptyList()) }
     LaunchedEffect(canOpenItem) {
-        if (!canOpenItem || uiPreferences.onboardingSeenFlow.first()) return@LaunchedEffect
-        uiPreferences.setOnboardingSeen()
+        if (!canOpenItem) return@LaunchedEffect
+        val current = UpdateChecker.installedVersion(context)
+        val lastSeen = uiPreferences.lastSeenVersionFlow.first()
+        if (lastSeen == current) return@LaunchedEffect
+        uiPreferences.setLastSeenVersion(current)
+        val welcome = Welcome.decide(current, lastSeen, Welcome.isFreshInstall(context), Changelog.load(context))
         navController.currentBackStackEntryFlow.first { it.destination.route != Destinations.LOCK }
-        navController.navigate(Destinations.GUIDE) { launchSingleTop = true }
+        when (welcome) {
+            Welcome.Guide -> navController.navigate(Destinations.GUIDE) { launchSingleTop = true }
+            is Welcome.News -> news = welcome.versions
+            Welcome.Nothing -> Unit
+        }
+    }
+    if (news.isNotEmpty()) {
+        NewsDialog(
+            versions = news,
+            onDone = { news = emptyList() },
+            onOpenGuide = { navController.navigate(Destinations.GUIDE) { launchSingleTop = true } }
+        )
     }
 
     // A home screen widget button opens the editor for a new item, once past the lock screen

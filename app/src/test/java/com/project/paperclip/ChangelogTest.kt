@@ -1,6 +1,8 @@
 package com.project.paperclip
 
 import com.project.paperclip.ui.settings.Changelog
+import com.project.paperclip.ui.settings.ChangelogVersion
+import com.project.paperclip.ui.onboarding.Welcome
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -37,6 +39,32 @@ class ChangelogTest {
         assertTrue(versions.size >= 4)
         assertTrue(versions.all { it.entries.isNotEmpty() })
         assertEquals(BuildConfigVersion.NAME, versions.first().version)
+    }
+
+    private val log = listOf(
+        ChangelogVersion("1.4.0", listOf("d")),
+        ChangelogVersion("1.3.0", listOf("c")),
+        ChangelogVersion("1.2.0", listOf("b")),
+        ChangelogVersion("1.1.0", listOf("a")),
+    )
+
+    @Test
+    fun newInstallShowsTheGuide() {
+        assertEquals(Welcome.Guide, Welcome.decide("1.4.0", null, freshInstall = true, log))
+    }
+
+    @Test
+    fun updateShowsTheNewsOfTheSkippedVersions() {
+        assertEquals(Welcome.News(log.take(2)), Welcome.decide("1.4.0", "1.2.0", freshInstall = false, log))
+        // From a version that didn't record itself yet (before 1.4.0): only the installed one
+        assertEquals(Welcome.News(log.take(1)), Welcome.decide("1.4.0", null, freshInstall = false, log))
+    }
+
+    @Test
+    fun sameOrOlderVersionShowsNothing() {
+        assertEquals(Welcome.Nothing, Welcome.decide("1.4.0", "1.4.0", freshInstall = false, log))
+        assertEquals(Welcome.Nothing, Welcome.decide("1.3.0", "1.4.0", freshInstall = false, log))
+        assertEquals(Welcome.Nothing, Welcome.decide("1.5.0", "1.4.0", freshInstall = false, log))
     }
 }
 

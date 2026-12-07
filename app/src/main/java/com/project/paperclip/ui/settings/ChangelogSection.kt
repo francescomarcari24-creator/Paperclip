@@ -28,9 +28,9 @@ import com.project.paperclip.update.UpdateChecker
 import com.project.paperclip.util.RichText
 
 /** One version of CHANGELOG.md: its number and its entries (Markdown, without the "- "). */
-internal data class ChangelogVersion(val version: String, val entries: List<String>)
+data class ChangelogVersion(val version: String, val entries: List<String>)
 
-internal object Changelog {
+object Changelog {
     /** CHANGELOG.md, copied into the assets at build time (`copyChangelog` in app/build.gradle.kts). */
     fun load(context: Context): List<ChangelogVersion> =
         runCatching { context.assets.open("CHANGELOG.md").bufferedReader().use { parse(it.readText()) } }
