@@ -4,6 +4,8 @@
 
 - Promemoria già durante la creazione di un elemento: la riga "Promemoria" nell'editor imposta ora e giorni, e la sveglia parte al salvataggio (anche modificando un elemento esistente).
 - La notifica del promemoria riporta titolo e descrizione dell'elemento; con il blocco dell'archivio attivo mostra solo che è arrivato un promemoria, anche sull'orologio.
+- App Windows: anche nell'editor del PC si imposta il promemoria durante la creazione, e la notifica di Windows riporta titolo e descrizione.
+- L'APK pubblicato è firmato con la chiave di rilascio di Paperclip. **Chi ha installato la 1.1.0 o la 1.2.0 da GitHub** non può aggiornare sopra: fai un backup (Impostazioni → Backup), disinstalla, installa la 1.3.0 e ripristina il backup. Serve una volta sola: gli aggiornamenti successivi si installano normalmente.
 
 ## 1.2.0
 

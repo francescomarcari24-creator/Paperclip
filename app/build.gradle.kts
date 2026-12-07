@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
@@ -33,6 +35,21 @@ android {
         }
     }
 
+    // Release key of the versions published on GitHub, read from keystore.properties at the
+    // project root (git-ignored, never committed: the repo is public). Without it the "publish"
+    // variant can't be signed; everything else keeps the debug key.
+    val keystoreProperties = rootProject.file("keystore.properties")
+    val releaseKey = if (keystoreProperties.exists()) {
+        val props = Properties()
+        keystoreProperties.inputStream().use { props.load(it) }
+        signingConfigs.create("releaseKey") {
+            storeFile = file(props.getProperty("storeFile"))
+            storePassword = props.getProperty("storePassword")
+            keyAlias = props.getProperty("keyAlias")
+            keyPassword = props.getProperty("keyPassword")
+        }
+    } else null
+
     buildTypes {
         // Debuggable apps run without ART optimizations, which makes Compose navigation
         // animations stutter (60-80 ms first frames vs 12-27 ms). Set back to true when the
@@ -46,9 +63,16 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Personal use only: signed with the debug key so it installs over debug builds
-            // without losing data. Needs a dedicated keystore before any Play Store upload.
+            // Signed with the debug key, for this PC's test devices: it installs over debug builds
+            // without losing data. GitHub gets the "publish" variant below.
             signingConfig = signingConfigs.getByName("debug")
+        }
+        // The APK published on GitHub: the release build signed with the release key.
+        // ./gradlew :app:assemblePublish → app/build/outputs/apk/publish/
+        create("publish") {
+            initWith(getByName("release"))
+            matchingFallbacks += listOf("release")
+            signingConfig = releaseKey
         }
         // Release-like build signed with the debug key, for checking animation smoothness on a
         // device: debug builds run Compose without optimizations or baseline profiles
