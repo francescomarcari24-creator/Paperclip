@@ -81,7 +81,7 @@ desktop/
   - automatico: se un dispositivo associato non è né in rete né sull'hotspot, il PC lo cerca fra gli accoppiati ogni 2 minuti, lo riconosce con una richiesta firmata e sincronizza subito, dopo ogni modifica e ogni 2 minuti; "Sincronizza" e "Cerca via Bluetooth" lo fanno subito. Appena compare in rete si torna alla LAN;
   - requisiti: telefono accoppiato al PC nelle impostazioni Bluetooth di Windows (una volta) e Paperclip associato come sempre; sul telefono app aperta o sync automatica con la ricerca senza rete attiva;
   - limite: il Bluetooth classico rende circa 100-200 KB/s, quindi note e link arrivano in pochi secondi, foto e video pesanti molto più lentamente;
-  - provato: enumerazione e registrazione SDP sul PC vero (`BluetoothLinkTest`), sync completa fra due istanze su un Bluetooth simulato (`BluetoothSyncTest`). **Da provare col telefono vero** dopo aver installato l'app Android aggiornata.
+  - provato: enumerazione e registrazione SDP sul PC vero (`BluetoothLinkTest`), sync completa fra due istanze su un Bluetooth simulato (`BluetoothSyncTest`) e, col telefono vero, sync riuscita (dopo la correzione dell'`EOFException`: Android scarta i dati in volo quando un socket RFCOMM si chiude, quindi entrambi i lati aspettano che l'altro chiuda).
 - **Funzioni del telefono portate sul PC** (21/11/2026, versioni 1.0.5-1.0.6):
   - backup manuale e automatico (cartella scelta, ultimi file `paperclip_auto_*`), password dei backup salvata con DPAPI, file `.paperclip` (apertura con doppio clic, condivisione dal dettaglio), pagina HTML, esportazione Markdown/segnalibri/CSV Readwise;
   - promemoria come notifiche di Windows (Apri, Tra 10 min, Fatto), icona nell'area di notifica, avvio con Windows ridotto a icona, una sola istanza, Windows Hello per vedere gli elementi privati;
@@ -93,6 +93,10 @@ desktop/
   - **Foto e video**: si apre la Fotocamera di Windows e quello che salva nel Rullino diventa un elemento per 15 minuti (Java non accede alla webcam);
   - **PDF da immagini**, l'equivalente dello scanner: una pagina A4 per immagine, orientata come l'immagine;
   - note, checklist, link e file importati c'erano già.
+- **Versioni pubblicate su GitHub** (stesso numero e stesso tag del telefono, MSI x64 e ARM64):
+  - **1.2.0** (05/12/2026): prima versione pubblicata, verifica degli aggiornamenti e sezione Informazioni;
+  - **1.3.0** (07/12/2026): promemoria impostabile già nell'editor; notifica e dialogo del promemoria con titolo e descrizione;
+  - **1.4.0** (07/12/2026): guida dopo una nuova installazione, novità al primo avvio dopo un aggiornamento, Impostazioni → Novità con il changelog, controllo degli aggiornamenti ripetuto ogni ora.
 - **Problemi trovati e risolti:**
   - **Percorsi dei file multimediali:** Windows usa `\`, il telefono riconosce i file cercando `/media/`. Il desktop scrive sempre i percorsi con `/` e accetta anche `\` in ingresso.
   - **Importazione fallita nell'app installata:** al runtime Java ridotto mancava il modulo `jdk.unsupported`, che serve a Gson. Ora è incluso, e un test lo controlla (vedi sotto).
@@ -101,7 +105,7 @@ desktop/
 
 ## Aggiornamenti
 
-C'è una sola app Paperclip installata, e ogni nuovo MSI la sostituisce. Per un nuovo installer basta alzare `packageVersion` in `build.gradle.kts`.
+C'è una sola app Paperclip installata, e ogni nuovo MSI la sostituisce. Per un nuovo installer basta alzare `appVersion` in `build.gradle.kts` (diventa `packageVersion`), insieme alla versione del telefono, e prendere il `CHANGELOG.md` da `main`.
 
 Così com'è, l'MSI di jpackage installava ogni versione accanto alle precedenti. La sua azione `JpFindRelatedProducts` cancellava le versioni trovate da Windows Installer (`JP_UPGRADABLE_FOUND`, `MIGRATE`, visto con `msiexec /l*v`), e `RemoveExistingProducts` era in una posizione non valida, prima di `InstallValidate`. `packaging/fix-msi-upgrade.ps1`, eseguito da `fixMsiUpgrade` subito dopo `packageMsi`:
 - toglie quell'azione;
